@@ -1411,3 +1411,21 @@ Partie reprise : succès en mode normal (le Hardcore exige de partir du début) 
 {n} / {n} succès · {n} / {n} points · Hardcore => {} / {} achievements · {} / {} points · Hardcore
 Pas encore pris en charge par cette version => Not supported by this version yet
 Pas encore de succès pour ce jeu. => No achievements for this game yet.
+
+# Refonte sombre (barre latérale, bandeau, panneau du jeu)
+CONTINUER À JOUER => CONTINUE PLAYING
+Récemment joués => Recently played
+Par console => By console
+LANCEMENT RAPIDE => QUICK LAUNCH
+Rechercher un jeu, une console… => Search for a game, a console…
+Passer au thème clair => Switch to light theme
+Passer au thème sombre => Switch to dark theme
+Double-clic pour jouer => Double-click to play
+Voir la fiche complète => See full details
+TEMPS DE JEU => PLAY TIME
+JOUEURS => PLAYERS
+SAUVEGARDES => SAVES
+Options du jeu => Game options
+Plein écran => Fullscreen
+Échap => Esc
+Joueur => Player

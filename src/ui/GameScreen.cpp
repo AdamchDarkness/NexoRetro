@@ -131,6 +131,24 @@ void GameScreen::draw(UiContext& ctx)
     const bool hasCore = ctx.library.hasCore(game);
     ImDrawList* dl = ImGui::GetWindowDrawList();
 
+    // En fond, derrière le haut de la fiche : la capture d'écran du jeu, très
+    // estompée dans la couleur de la page (ou la couleur de la console).
+    {
+        const ImVec2 bMin = ImGui::GetCursorScreenPos();
+        const ImVec2 bMax(bMin.x + ImGui::GetContentRegionAvail().x, bMin.y + px(420.0f));
+        const scrape::GameInfo* banner = ctx.scraper.find(game.path);
+        const float r = px(24.0f);
+        if (!(banner && !banner->snap.empty() && ctx.covers.drawImage(dl, bMin, bMax, banner->snap, r)))
+            draw::rect(dl, bMin, bMax, theme::withAlpha(theme::rgb(game.system->color), 90), r);
+        draw::rect(dl, bMin, bMax, theme::withAlpha(theme::Ground, theme::isDark() ? 175 : 200), r);
+        const float mid = bMin.y + (bMax.y - bMin.y) * 0.45f;
+        dl->AddRectFilledMultiColor(ImVec2(bMin.x, mid), ImVec2(bMax.x, bMax.y + 1.0f), theme::withAlpha(theme::Ground, 0),
+                                    theme::withAlpha(theme::Ground, 0), theme::Ground, theme::Ground);
+    }
+    // Le contenu, en retrait du bord du fond.
+    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + px(12.0f));
+    ImGui::Indent(px(20.0f));
+
     if (button("Bibliothèque##back", {.style = ButtonStyle::Ghost, .icon = draw::Icon::ChevronLeft, .height = 34.0f}))
         ctx.nav.go(Screen::Library);
     space(4.0f);
@@ -251,7 +269,7 @@ void GameScreen::draw(UiContext& ctx)
     space(8.0f);
 
     // Actions.
-    if (button("Jouer##play", {.style = ButtonStyle::Primary, .icon = draw::Icon::Play, .height = 54.0f, .fontSize = 16.0f,
+    if (button("Jouer##play", {.style = ButtonStyle::Accent, .icon = draw::Icon::Play, .height = 54.0f, .fontSize = 16.0f,
                                .disabled = !hasCore, .tooltip = hasCore ? nullptr : "L'émulateur de cette console est manquant"}))
         ctx.play(game, {});
     sameLine();
@@ -465,6 +483,7 @@ void GameScreen::draw(UiContext& ctx)
     }
     } // (fin des sauvegardes d'un jeu émulé par un core)
     ImGui::EndGroup();
+    ImGui::Unindent(px(20.0f));
 
     drawCoverPicker(ctx, game);
     drawRename(ctx, game);

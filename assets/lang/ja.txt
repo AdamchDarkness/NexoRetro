@@ -1405,3 +1405,21 @@ Partie reprise : succès en mode normal (le Hardcore exige de partir du début) 
 {n} / {n} succès · {n} / {n} points · Hardcore => {} / {} 実績 · {} / {} ポイント · ハードコア
 Pas encore pris en charge par cette version => このバージョンではまだ対応していません
 Pas encore de succès pour ce jeu. => このゲームにはまだ実績がありません。
+
+# Refonte sombre (barre latérale, bandeau, panneau du jeu)
+CONTINUER À JOUER => プレイを続ける
+Récemment joués => 最近プレイしたゲーム
+Par console => ゲーム機別
+LANCEMENT RAPIDE => クイック起動
+Rechercher un jeu, une console… => ゲームやゲーム機を検索…
+Passer au thème clair => ライトテーマに切り替え
+Passer au thème sombre => ダークテーマに切り替え
+Double-clic pour jouer => ダブルクリックでプレイ
+Voir la fiche complète => 詳細をすべて見る
+TEMPS DE JEU => プレイ時間
+JOUEURS => プレイ人数
+SAUVEGARDES => セーブ
+Options du jeu => ゲームのオプション
+Plein écran => 全画面
+Échap => Esc
+Joueur => プレイヤー

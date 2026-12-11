@@ -1406,3 +1406,21 @@ Partie reprise : succès en mode normal (le Hardcore exige de partir du début) 
 {n} / {n} succès · {n} / {n} points · Hardcore => {} / {} إنجاز · {} / {} نقطة · Hardcore
 Pas encore pris en charge par cette version => غير مدعوم في هذا الإصدار بعد
 Pas encore de succès pour ce jeu. => لا توجد إنجازات لهذه اللعبة بعد.
+
+# Refonte sombre (barre latérale, bandeau, panneau du jeu)
+CONTINUER À JOUER => متابعة اللعب
+Récemment joués => لُعبت مؤخرًا
+Par console => حسب الجهاز
+LANCEMENT RAPIDE => تشغيل سريع
+Rechercher un jeu, une console… => ابحث عن لعبة أو جهاز…
+Passer au thème clair => التبديل إلى السمة الفاتحة
+Passer au thème sombre => التبديل إلى السمة الداكنة
+Double-clic pour jouer => انقر مرتين للعب
+Voir la fiche complète => عرض التفاصيل كاملة
+TEMPS DE JEU => وقت اللعب
+JOUEURS => اللاعبون
+SAUVEGARDES => الحفظ
+Options du jeu => خيارات اللعبة
+Plein écran => ملء الشاشة
+Échap => Esc
+Joueur => لاعب

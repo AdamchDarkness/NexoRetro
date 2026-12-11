@@ -1405,3 +1405,21 @@ Partie reprise : succès en mode normal (le Hardcore exige de partir du début) 
 {n} / {n} succès · {n} / {n} points · Hardcore => {} / {} 도전 과제 · {} / {} 포인트 · 하드코어
 Pas encore pris en charge par cette version => 이 버전에서는 아직 지원되지 않습니다
 Pas encore de succès pour ce jeu. => 이 게임에는 아직 도전 과제가 없습니다.
+
+# Refonte sombre (barre latérale, bandeau, panneau du jeu)
+CONTINUER À JOUER => 계속 플레이
+Récemment joués => 최근 플레이
+Par console => 콘솔별
+LANCEMENT RAPIDE => 빠른 실행
+Rechercher un jeu, une console… => 게임이나 콘솔 검색…
+Passer au thème clair => 밝은 테마로 전환
+Passer au thème sombre => 어두운 테마로 전환
+Double-clic pour jouer => 더블클릭하여 플레이
+Voir la fiche complète => 전체 정보 보기
+TEMPS DE JEU => 플레이 시간
+JOUEURS => 플레이어
+SAUVEGARDES => 저장
+Options du jeu => 게임 옵션
+Plein écran => 전체 화면
+Échap => Esc
+Joueur => 플레이어

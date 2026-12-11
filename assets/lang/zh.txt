@@ -1405,3 +1405,21 @@ Partie reprise : succès en mode normal (le Hardcore exige de partir du début) 
 {n} / {n} succès · {n} / {n} points · Hardcore => {} / {} 个成就 · {} / {} 积分 · 硬核
 Pas encore pris en charge par cette version => 此版本暂不支持
 Pas encore de succès pour ce jeu. => 该游戏暂无成就。
+
+# Refonte sombre (barre latérale, bandeau, panneau du jeu)
+CONTINUER À JOUER => 继续游戏
+Récemment joués => 最近玩过
+Par console => 按主机
+LANCEMENT RAPIDE => 快速启动
+Rechercher un jeu, une console… => 搜索游戏或主机…
+Passer au thème clair => 切换到浅色主题
+Passer au thème sombre => 切换到深色主题
+Double-clic pour jouer => 双击开始游戏
+Voir la fiche complète => 查看完整信息
+TEMPS DE JEU => 游戏时间
+JOUEURS => 玩家
+SAUVEGARDES => 存档
+Options du jeu => 游戏选项
+Plein écran => 全屏
+Échap => Esc
+Joueur => 玩家

@@ -46,7 +46,8 @@ enum class Icon {
     None, Play, Plus, Search, Close, Check, ChevronLeft, ChevronRight, Folder, Upload,
     Chip, Image, Refresh, Users, Heart, HeartOutline, Gamepad, Copy, Pause, Pencil, Trash,
     Mic, MicOff, Speaker, SpeakerOff, Grid, List, Carousel, Filter, Tv,
-    ChevronDown, Box, Cartridge, Disc, Palette
+    ChevronDown, Box, Cartridge, Disc, Palette,
+    Home, Timer, Sliders, Sun, Moon, Download
 };
 void icon(ImDrawList* dl, Icon icon, ImVec2 topLeft, float size, ImU32 color);
 

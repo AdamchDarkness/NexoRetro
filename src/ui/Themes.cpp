@@ -36,14 +36,15 @@ ThemeInfo lightTheme()
     ThemeInfo t;
     t.id = "clair";
     t.name = "Clair";
-    t.palette = {.ground = rgb(0xF4F4F1), .surface = rgb(0xFFFFFF), .surfaceAlt = rgb(0xFAFAF8), .ink = rgb(0x111114),
-                 .inkHover = rgb(0x2A2A30), .body = rgb(0x3A3A42), .muted = rgb(0x5E5E66), .hairline = rgb(0xE4E4DF),
-                 .divider = rgb(0xECECE8), .dashed = rgb(0xC9C9C2), .track = rgb(0xD6D6D0), .placeholder = rgb(0xDCDDE6),
-                 .accent = rgb(0x1F4FFF), .accentHover = rgb(0x1238C9), .accentSoft = rgb(0xEEF2FF),
-                 .accentInk = rgb(0x1E2A78), .onAccent = rgb(0xFFFFFF), .success = rgb(0x15753F),
-                 .successSoft = rgb(0xE3F4EA), .warning = rgb(0x8A3D06), .warningSoft = rgb(0xFFF1E0),
-                 .danger = rgb(0xA3211B), .dangerSoft = rgb(0xFDE8E7), .neutralSoft = rgb(0xF0F0EC),
-                 .favorite = rgb(0xE5484D), .coverInk = rgb(0xFFFFFF)};
+    // Gris très clair légèrement bleuté, cartes blanches, bleu Nexo.
+    t.palette = {.ground = rgb(0xF3F4F8), .surface = rgb(0xFFFFFF), .surfaceAlt = rgb(0xF6F7FB), .ink = rgb(0x111827),
+                 .inkHover = rgb(0x2A3346), .body = rgb(0x374151), .muted = rgb(0x5E6879), .hairline = rgb(0xE3E6EE),
+                 .divider = rgb(0xECEEF3), .dashed = rgb(0xC6CBD6), .track = rgb(0xD9DDE6), .placeholder = rgb(0xDDE1EA),
+                 .accent = rgb(0x2F56F0), .accentHover = rgb(0x2445C8), .accentSoft = rgb(0xEAEFFE),
+                 .accentInk = rgb(0x2B47C9), .onAccent = rgb(0xFFFFFF), .success = rgb(0x0B7A49),
+                 .successSoft = rgb(0xE3F7EE), .warning = rgb(0x8A5A00), .warningSoft = rgb(0xFFF4D6),
+                 .danger = rgb(0xC02A40), .dangerSoft = rgb(0xFDE7EA), .neutralSoft = rgb(0xEEF0F5),
+                 .favorite = rgb(0xE5485F), .coverInk = rgb(0xFFFFFF)};
     return t;
 }
 
@@ -52,14 +53,15 @@ ThemeInfo darkTheme()
     ThemeInfo t;
     t.id = "sombre";
     t.name = "Sombre";
-    t.palette = {.ground = rgb(0x16171B), .surface = rgb(0x212329), .surfaceAlt = rgb(0x292C33), .ink = rgb(0xF2F3F5),
-                 .inkHover = rgb(0xD9DBE0), .body = rgb(0xCDCFD5), .muted = rgb(0x9EA1AA), .hairline = rgb(0x363940),
-                 .divider = rgb(0x2D3037), .dashed = rgb(0x4D515B), .track = rgb(0x41454F), .placeholder = rgb(0x30333B),
-                 .accent = rgb(0x5B7CFF), .accentHover = rgb(0x7A95FF), .accentSoft = rgb(0x262F52),
-                 .accentInk = rgb(0xC0CDFF), .onAccent = rgb(0xFFFFFF), .success = rgb(0x4ADE80),
-                 .successSoft = rgb(0x163322), .warning = rgb(0xFBBF24), .warningSoft = rgb(0x3A2D10),
-                 .danger = rgb(0xF0605D), .dangerSoft = rgb(0x3D1E1E), .neutralSoft = rgb(0x272A30),
-                 .favorite = rgb(0xF0606A), .coverInk = rgb(0xFFFFFF)};
+    // Bleu nuit profond : fond presque noir, cartes un cran plus claires.
+    t.palette = {.ground = rgb(0x0B0F1A), .surface = rgb(0x121828), .surfaceAlt = rgb(0x1A2133), .ink = rgb(0xE8ECF5),
+                 .inkHover = rgb(0xC9D0E0), .body = rgb(0xC3CBDC), .muted = rgb(0x8F9AB3), .hairline = rgb(0x232C42),
+                 .divider = rgb(0x1C2437), .dashed = rgb(0x3A4560), .track = rgb(0x2A3450), .placeholder = rgb(0x1F2840),
+                 .accent = rgb(0x3D63FF), .accentHover = rgb(0x5B7CFF), .accentSoft = rgb(0x1F2840),
+                 .accentInk = rgb(0xA9B8FF), .onAccent = rgb(0xFFFFFF), .success = rgb(0x3DDC97),
+                 .successSoft = rgb(0x12332A), .warning = rgb(0xFFC83D), .warningSoft = rgb(0x3A2E10),
+                 .danger = rgb(0xFF6B81), .dangerSoft = rgb(0x3D1C26), .neutralSoft = rgb(0x1A2133),
+                 .favorite = rgb(0xFF6B81), .coverInk = rgb(0xFFFFFF)};
     return t;
 }
 

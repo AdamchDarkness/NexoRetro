@@ -1405,3 +1405,21 @@ Partie reprise : succès en mode normal (le Hardcore exige de partir du début) 
 {n} / {n} succès · {n} / {n} points · Hardcore => {} / {} Erfolge · {} / {} Punkte · Hardcore
 Pas encore pris en charge par cette version => Von dieser Version noch nicht unterstützt
 Pas encore de succès pour ce jeu. => Noch keine Erfolge für dieses Spiel.
+
+# Refonte sombre (barre latérale, bandeau, panneau du jeu)
+CONTINUER À JOUER => WEITERSPIELEN
+Récemment joués => Zuletzt gespielt
+Par console => Nach Konsole
+LANCEMENT RAPIDE => SCHNELLSTART
+Rechercher un jeu, une console… => Spiel oder Konsole suchen…
+Passer au thème clair => Zum hellen Design wechseln
+Passer au thème sombre => Zum dunklen Design wechseln
+Double-clic pour jouer => Doppelklick zum Spielen
+Voir la fiche complète => Alle Details ansehen
+TEMPS DE JEU => SPIELZEIT
+JOUEURS => SPIELER
+SAUVEGARDES => SPEICHERSTÄNDE
+Options du jeu => Spieloptionen
+Plein écran => Vollbild
+Échap => Esc
+Joueur => Spieler

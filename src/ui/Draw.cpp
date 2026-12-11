@@ -399,6 +399,48 @@ void icon(ImDrawList* dl, Icon which, ImVec2 topLeft, float size, ImU32 color)
         dl->AddCircleFilled(g(12.5f, 7), 1.4f * g.unit, color);
         dl->AddCircleFilled(g(8, 14.5f), 1.4f * g.unit, color);
         break;
+    case Icon::Home:
+        // Une maison : le toit en pointe, les murs, la porte.
+        polyline(dl, g, {{3, 10.5f}, {12, 3}, {21, 10.5f}}, color, t);
+        polyline(dl, g, {{5, 9}, {5, 20}, {10, 20}, {10, 14.5f}, {14, 14.5f}, {14, 20}, {19, 20}, {19, 9}}, color, t);
+        break;
+    case Icon::Timer:
+        // Un chronomètre : le cadran, l'aiguille, le bouton du dessus.
+        dl->AddCircle(g(12, 13.5f), 7.5f * g.unit, color, 28, t);
+        polyline(dl, g, {{12, 9.5f}, {12, 13.5f}, {14.5f, 16}}, color, t);
+        dl->AddLine(g(9.5f, 2.5f), g(14.5f, 2.5f), color, t);
+        break;
+    case Icon::Sliders:
+        // Trois réglettes avec leur curseur (les réglages).
+        dl->AddLine(g(4, 6), g(20, 6), color, t);
+        dl->AddLine(g(4, 12), g(20, 12), color, t);
+        dl->AddLine(g(4, 18), g(20, 18), color, t);
+        dl->AddCircleFilled(g(15, 6), 2.4f * g.unit, color);
+        dl->AddCircleFilled(g(8.5f, 12), 2.4f * g.unit, color);
+        dl->AddCircleFilled(g(16.5f, 18), 2.4f * g.unit, color);
+        break;
+    case Icon::Sun:
+        dl->AddCircle(g(12, 12), 4 * g.unit, color, 20, t);
+        for (int k = 0; k < 8; ++k) {
+            const float a = k * 3.14159265f / 4.0f;
+            const float c = std::cos(a), s = std::sin(a);
+            dl->AddLine(g(12 + 7 * c, 12 + 7 * s), g(12 + 9.5f * c, 12 + 9.5f * s), color, t);
+        }
+        break;
+    case Icon::Moon: {
+        // Un croissant : un grand arc, refermé par un arc plus petit.
+        // (angles : là où les deux cercles se croisent)
+        constexpr float kDeg = 3.14159265f / 180.0f;
+        dl->PathArcTo(g(12, 12), 8.5f * g.unit, 8.9f * kDeg, 261.1f * kDeg, 28);
+        dl->PathArcTo(g(16.5f, 7.5f), 7.0f * g.unit, 213.8f * kDeg, 56.2f * kDeg, 24);
+        dl->PathFillConcave(color);
+        break;
+    }
+    case Icon::Download:
+        dl->AddLine(g(12, 3), g(12, 15), color, t);
+        polyline(dl, g, {{7, 10}, {12, 15}, {17, 10}}, color, t);
+        dl->AddLine(g(5, 20), g(19, 20), color, t);
+        break;
     }
 }
 

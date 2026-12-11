@@ -31,7 +31,8 @@ namespace ui {
 namespace {
 
 // Les couleurs de l'écran sombre.
-const ImU32 kNight = theme::rgb(0x0B0C10);
+const ImU32 kNight = theme::rgb(0x0B0F1A);
+const ImU32 kBlue = theme::rgb(0x5B7CFF); // le bleu Nexo : catégorie et jeu choisis
 const ImU32 kWhite = theme::rgb(0xFFFFFF);
 const ImU32 kDim = theme::withAlpha(theme::rgb(0xFFFFFF), 150);
 
@@ -167,8 +168,10 @@ void BigPictureScreen::draw(UiContext& ctx)
         if (max.x > o.x + W - margin - px(160.0f))
             break; // (trop de consoles : on garde la place de l'heure)
         if (active)
-            draw::rect(dl, min, max, kWhite, (max.y - min.y) / 2);
-        draw::text(dl, ImVec2(x + px(14.0f), topY + px(15.0f) - ts.y / 2), Weight::Bold, 16.0f, active ? kNight : kDim, label);
+            draw::rect(dl, min, max, kBlue, (max.y - min.y) / 2);
+        else
+            draw::rect(dl, min, max, theme::withAlpha(kWhite, 18), (max.y - min.y) / 2, theme::withAlpha(kWhite, 30));
+        draw::text(dl, ImVec2(x + px(14.0f), topY + px(15.0f) - ts.y / 2), Weight::Bold, 16.0f, active ? kWhite : kDim, label);
         // Un clic sur une catégorie la choisit.
         if (ImGui::IsMouseHoveringRect(min, max) && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
             m_category = static_cast<int>(i);
@@ -221,9 +224,13 @@ void BigPictureScreen::draw(UiContext& ctx)
         const ImVec2 max(left + w, rowCenterY + h / 2);
         draw::shadow(dl, min, max, px(18.0f), px(22.0f), px(10.0f), 90);
         ctx.covers.draw(dl, min, max, *games[static_cast<size_t>(i)], ctx.userData, px(18.0f), 22.0f * scale);
-        if (i == m_index)
-            dl->AddRect(ImVec2(min.x - px(5.0f), min.y - px(5.0f)), ImVec2(max.x + px(5.0f), max.y + px(5.0f)), kWhite,
+        if (i == m_index) {
+            // Le jeu choisi : un anneau bleu, et un halo autour.
+            dl->AddRect(ImVec2(min.x - px(9.0f), min.y - px(9.0f)), ImVec2(max.x + px(9.0f), max.y + px(9.0f)),
+                        theme::withAlpha(kBlue, 70), px(26.0f), 0, px(6.0f));
+            dl->AddRect(ImVec2(min.x - px(5.0f), min.y - px(5.0f)), ImVec2(max.x + px(5.0f), max.y + px(5.0f)), kBlue,
                         px(22.0f), 0, px(4.0f));
+        }
         else
             draw::rect(dl, min, max, theme::withAlpha(kNight, 110), px(18.0f));
         if (ImGui::IsMouseHoveringRect(min, max) && ImGui::IsMouseClicked(ImGuiMouseButton_Left))

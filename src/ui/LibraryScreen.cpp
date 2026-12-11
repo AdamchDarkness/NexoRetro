@@ -502,7 +502,22 @@ void LibraryScreen::draw(UiContext& ctx)
     // (Le carrousel tient dans la page : pas de défilement, la molette sert
     // à passer d'un jeu à l'autre.)
     const bool carousel = ctx.settings.libraryView == 2 && !games.empty();
-    ImGui::BeginChild("##grid", ImVec2(0, 0), ImGuiChildFlags_None,
+    // Le panneau du jeu choisi, à droite (sauf carrousel, ou page trop étroite).
+    const float panelW = px(330.0f);
+    const float panelGap = px(20.0f);
+    m_showPanel = !carousel && !games.empty() && width >= px(980.0f);
+    const Game* selected = nullptr;
+    if (m_showPanel) {
+        for (const Game* g : games)
+            if (g->path == m_selected)
+                selected = g;
+        if (!selected) {
+            selected = games.front();
+            m_selected = selected->path;
+        }
+    }
+    const float bottomY = ImGui::GetCursorPosY();
+    ImGui::BeginChild("##grid", ImVec2(m_showPanel ? width - panelW - panelGap : 0.0f, 0.0f), ImGuiChildFlags_None,
                       carousel ? ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoNav
                                : ImGuiWindowFlags_None);
     if (games.empty()) {
@@ -527,6 +542,136 @@ void LibraryScreen::draw(UiContext& ctx)
     if (!carousel)
         space(20.0f);
     ImGui::EndChild();
+    if (m_showPanel && selected) {
+        ImGui::SameLine(0.0f, panelGap);
+        ImGui::SetCursorPosY(bottomY);
+        const float h = ImGui::GetContentRegionAvail().y;
+        ImGui::BeginChild("##detail", ImVec2(panelW, h), ImGuiChildFlags_None,
+                          ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+        drawDetail(ctx, *selected, panelW, h);
+        ImGui::EndChild();
+    }
+}
+
+void LibraryScreen::select(UiContext& ctx, const Game& game)
+{
+    if (m_showPanel)
+        m_selected = game.path;
+    else
+        ctx.nav.openGame(game);
+}
+
+// --- Panneau du jeu choisi ------------------------------------------------------------
+
+namespace {
+
+// Une case de statistique du panneau : petit titre gris, valeur en gras.
+void statBox(ImDrawList* dl, ImVec2 min, ImVec2 max, const char* label, const std::string& value)
+{
+    draw::rect(dl, min, max, theme::SurfaceAlt, px(12.0f), theme::Divider);
+    draw::text(dl, ImVec2(min.x + px(12.0f), min.y + px(10.0f)), Weight::SemiBold, 11.0f, theme::Muted, label);
+    draw::textEllipsis(dl, ImVec2(min.x + px(12.0f), min.y + px(28.0f)), Weight::Bold, 15.0f, theme::Ink, value,
+                       max.x - min.x - px(24.0f));
+}
+
+} // namespace
+
+void LibraryScreen::drawDetail(UiContext& ctx, const Game& game, float width, float height)
+{
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 o = ImGui::GetCursorScreenPos();
+    const GameRecord* record = ctx.userData.find(game.path);
+    const scrape::GameInfo* info = ctx.scraper.find(game.path);
+    draw::rect(dl, o, ImVec2(o.x + width, o.y + height), theme::Surface, px(22.0f), theme::Hairline);
+
+    // En-tête : la capture du jeu (ou la couleur de la console), assombrie.
+    const float pad = px(18.0f);
+    const ImVec2 hMin(o.x + px(8.0f), o.y + px(8.0f));
+    const ImVec2 hMax(o.x + width - px(8.0f), o.y + px(140.0f));
+    const ImU32 night = theme::rgb(0x0B0F1A);
+    const ImU32 tint = theme::rgb(game.system->color);
+    draw::rect(dl, hMin, hMax, night, px(16.0f));
+    if (info && !info->snap.empty() && ctx.covers.drawImage(dl, hMin, hMax, info->snap, px(16.0f)))
+        draw::rect(dl, hMin, hMax, theme::withAlpha(night, 110), px(16.0f));
+    else
+        draw::rect(dl, hMin, hMax, theme::withAlpha(tint, 120), px(16.0f));
+
+    // La jaquette, à cheval sur l'en-tête, et le cœur des favoris.
+    const ImVec2 cMin(o.x + pad, o.y + px(72.0f));
+    const ImVec2 cMax(cMin.x + px(108.0f), cMin.y + px(144.0f));
+    draw::shadow(dl, cMin, cMax, px(12.0f), px(14.0f), px(8.0f), 70);
+    ctx.covers.draw(dl, cMin, cMax, game, ctx.userData, px(12.0f), 14.0f);
+    const bool favorite = record && record->favorite;
+    ImGui::SetCursorScreenPos(ImVec2(o.x + width - pad - px(40.0f), cMax.y - px(40.0f)));
+    if (iconButton("##detailFav", favorite ? draw::Icon::Heart : draw::Icon::HeartOutline, ButtonStyle::Outline, 40.0f,
+                   favorite ? "Retirer des favoris" : "Ajouter aux favoris")) {
+        GameRecord& r = ctx.userData.record(game.path);
+        r.favorite = !r.favorite;
+        ctx.userData.save();
+    }
+    if (favorite) {
+        // (iconButton dessine l'icône dans la couleur du texte : le cœur plein
+        // est repeint en rose par-dessus.)
+        const ImVec2 b = ImGui::GetItemRectMin();
+        draw::icon(dl, draw::Icon::Heart, ImVec2(b.x + px(11.6f), b.y + px(11.6f)), px(16.8f), theme::Favorite);
+    }
+
+    // Titre, console, année, genre.
+    const float innerW = width - pad * 2;
+    float y = cMax.y + px(16.0f);
+    y += draw::textWrapped(dl, ImVec2(o.x + pad, y), Weight::ExtraBold, 20.0f, theme::Ink, game.title, innerW);
+    std::string details = game.system->name;
+    if (info && info->year > 0)
+        details += "  ·  " + std::to_string(info->year);
+    if (info && !info->genre.empty())
+        details += "  ·  " + info->genre;
+    draw::textEllipsis(dl, ImVec2(o.x + pad, y + px(4.0f)), Weight::Medium, 13.0f, theme::Muted, details, innerW);
+    y += px(28.0f);
+    ImGui::SetCursorScreenPos(ImVec2(o.x + pad, y));
+    if (link("Voir la fiche complète", 13.0f))
+        ctx.nav.openGame(game);
+    y += px(30.0f);
+
+    // Les chiffres, sur deux lignes de deux cases.
+    const std::filesystem::path autoState = autoStateFile(ctx, game);
+    const int saves = (fileTime(autoState) > 0 ? 1 : 0) + (fileTime(quickStateFile(ctx, game)) > 0 ? 1 : 0) +
+                      (fileTime(gameSaveFile(ctx, game)) > 0 ? 1 : 0);
+    const float boxGap = px(8.0f);
+    const float boxW = (innerW - boxGap) / 2;
+    const float boxH = px(54.0f);
+    const float x0 = o.x + pad;
+    statBox(dl, ImVec2(x0, y), ImVec2(x0 + boxW, y + boxH), "TEMPS DE JEU",
+            record && record->playSeconds > 0 ? formatDuration(record->playSeconds) : std::string("—"));
+    statBox(dl, ImVec2(x0 + boxW + boxGap, y), ImVec2(x0 + innerW, y + boxH), "DERNIÈRE PARTIE",
+            formatAgo(record ? record->lastPlayed : 0));
+    y += boxH + boxGap;
+    statBox(dl, ImVec2(x0, y), ImVec2(x0 + boxW, y + boxH), "JOUEURS",
+            info && info->players > 0 ? std::to_string(info->players) : std::string("—"));
+    statBox(dl, ImVec2(x0 + boxW + boxGap, y), ImVec2(x0 + innerW, y + boxH), "SAUVEGARDES",
+            saves > 0 ? std::to_string(saves) : std::string(lang::tr("Aucune")));
+    y += boxH + px(18.0f);
+
+    // Les actions (en bas du panneau s'il y a la place).
+    const float buttonsH = px(48.0f + 8.0f + 44.0f + 6.0f + 40.0f);
+    y = std::max(y, o.y + height - pad - buttonsH);
+    const float designW = innerW / theme::scale();
+    const bool canResume = !game.system->external() && fileTime(autoState) > 0;
+    const bool canPlay = ctx.library.hasCore(game);
+    ImGui::SetCursorScreenPos(ImVec2(x0, y));
+    if (button(canResume ? "Reprendre##detail" : "Commencer##detail",
+               {.style = ButtonStyle::Accent, .icon = draw::Icon::Play, .height = 48.0f, .width = designW,
+                .fontSize = 15.0f, .disabled = !canPlay,
+                .tooltip = canPlay ? nullptr : "L'émulateur de cette console est manquant"}))
+        ctx.play(game, canResume ? autoState : std::filesystem::path());
+    ImGui::SetCursorScreenPos(ImVec2(x0, y + px(56.0f)));
+    if (button("Jouer en ligne##detail", {.style = ButtonStyle::Outline, .icon = draw::Icon::Users, .height = 44.0f,
+                                          .width = designW}))
+        ctx.nav.go(Screen::Friends);
+    ImGui::SetCursorScreenPos(ImVec2(x0, y + px(106.0f)));
+    if (button("Options du jeu##detail", {.style = ButtonStyle::Ghost, .height = 40.0f, .width = designW}))
+        ctx.nav.openGame(game);
+    ImGui::SetCursorScreenPos(o);
+    ImGui::Dummy(ImVec2(width, height));
 }
 
 // --- En-tête : vues, filtres -------------------------------------------------------------
@@ -734,10 +879,31 @@ void LibraryScreen::drawGrid(UiContext& ctx, const std::vector<const Game*>& gam
             t = objectTile(ctx, g, tileW, tileH, TileStyle::Disc, subtitle);
         else
             t = coverTile(ctx, g, tileW, tileH, subtitle, 18.0f);
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const ImVec2 tMin = ImGui::GetItemRectMin();
+        if (view == 0) {
+            // La console en haut à gauche, le cœur des favoris en haut à droite.
+            const std::string shortName = g.system->shortName;
+            const ImVec2 ss = draw::measure(Weight::Bold, 11.0f, shortName);
+            const ImVec2 b(tMin.x + px(8.0f), tMin.y + px(8.0f));
+            draw::rect(dl, b, ImVec2(b.x + ss.x + px(14.0f), b.y + px(21.0f)), theme::withAlpha(theme::rgb(0x0B0F1A), 180),
+                       px(7.0f));
+            draw::text(dl, ImVec2(b.x + px(7.0f), b.y + (px(21.0f) - ss.y) / 2), Weight::Bold, 11.0f,
+                       theme::rgb(0xFFFFFF), shortName);
+            if (r && r->favorite) {
+                const ImVec2 h(tMin.x + tileW - px(32.0f), tMin.y + px(8.0f));
+                dl->AddCircleFilled(ImVec2(h.x + px(12.0f), h.y + px(12.0f)), px(13.0f),
+                                    theme::withAlpha(theme::rgb(0x0B0F1A), 170));
+                draw::icon(dl, draw::Icon::Heart, ImVec2(h.x + px(3.0f), h.y + px(3.5f)), px(18.0f), theme::Favorite);
+            }
+        }
+        if (m_showPanel && g.path == m_selected)
+            dl->AddRect(ImVec2(tMin.x - px(4.0f), tMin.y - px(4.0f)), ImVec2(tMin.x + tileW + px(4.0f), tMin.y + tileH + px(4.0f)),
+                        theme::Accent, px(17.0f), 0, px(3.0f));
         if (t.doubleClicked && ctx.library.hasCore(g))
             ctx.play(g, {});
         else if (t.clicked)
-            ctx.nav.openGame(g);
+            select(ctx, g);
     }
 }
 
@@ -781,10 +947,12 @@ void LibraryScreen::drawList(UiContext& ctx, const std::vector<const Game*>& gam
             const bool doubleClicked = hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
             ImGui::PopID();
             const ImVec2 p = ImGui::GetItemRectMin();
-            if (hovered) {
+            if (m_showPanel && g.path == m_selected)
+                draw::rect(dl, p, ImVec2(p.x + rowW, p.y + rowH), theme::AccentSoft, px(14.0f));
+            else if (hovered)
                 draw::rect(dl, p, ImVec2(p.x + rowW, p.y + rowH), theme::Surface, px(14.0f));
+            if (hovered)
                 ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-            }
             const float coverH = rowH - px(12.0f);
             ctx.covers.draw(dl, ImVec2(p.x + px(10.0f), p.y + px(6.0f)), ImVec2(p.x + px(10.0f) + coverH * 0.75f, p.y + px(6.0f) + coverH),
                             g, ctx.userData, px(6.0f), 0.0f);
@@ -814,7 +982,7 @@ void LibraryScreen::drawList(UiContext& ctx, const std::vector<const Game*>& gam
             if (doubleClicked && ctx.library.hasCore(g))
                 ctx.play(g, {});
             else if (clicked)
-                ctx.nav.openGame(g);
+                select(ctx, g);
         }
     }
 }

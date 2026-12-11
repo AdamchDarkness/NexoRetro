@@ -215,6 +215,9 @@ void startPortableCopy(UiContext& ctx, const std::filesystem::path& dest);
 class HomeScreen {
 public:
     void draw(UiContext& ctx);
+
+private:
+    int m_hero = 0; // le jeu affiché dans le bandeau « Continuer à jouer »
 };
 
 class LibraryScreen {
@@ -226,6 +229,10 @@ private:
     void drawList(UiContext& ctx, const std::vector<const Game*>& games);
     void drawCarousel(UiContext& ctx, const std::vector<const Game*>& games);
     void drawViewSwitch(UiContext& ctx);
+    // Le panneau de droite : le jeu choisi (clic sur une jaquette).
+    void drawDetail(UiContext& ctx, const Game& game, float width, float height);
+    // Clic sur un jeu : il est choisi (panneau affiché), sinon sa fiche s'ouvre.
+    void select(UiContext& ctx, const Game& game);
     void drawFiltersPopup(const std::set<std::string>& genres, const std::set<std::string>& publishers,
                           const std::set<int>& decades, ImVec2 topRight);
     bool removablePill(const std::string& label);
@@ -242,6 +249,8 @@ private:
     // Carrousel : le jeu choisi, et la position affichée (qui glisse vers lui).
     int m_carouselIndex = 0;
     float m_carouselPos = 0.0f;
+    std::filesystem::path m_selected; // le jeu du panneau de droite
+    bool m_showPanel = false;          // le panneau tient-il dans la page ?
 };
 
 class GameScreen {
@@ -423,7 +432,7 @@ private:
     float m_scroll = 0.0f;  // la position affichée, qui glisse vers m_index
 };
 
-// L'enveloppe de l'application : barre du haut + écran courant.
+// L'enveloppe de l'application : barre latérale, barre du haut et écran courant.
 class Shell {
 public:
     void draw(UiContext& ctx);
@@ -431,6 +440,7 @@ public:
     void onDrop(UiContext& ctx, const std::vector<std::filesystem::path>& paths);
 
 private:
+    void drawSidebar(UiContext& ctx);
     void drawTopBar(UiContext& ctx);
 
     HomeScreen m_home;
