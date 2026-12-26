@@ -111,6 +111,7 @@ private:
         std::string region;
         std::uintmax_t size = 0;
         std::string query;             // recherche de jaquettes
+        std::string steamAppId;        // jeu PC de Steam : son numéro
         int searchId = 0;
     };
     struct Result {
@@ -125,6 +126,7 @@ private:
 
     void worker();
     GameInfo scrapeGame(const Job& job);
+    GameInfo scrapePc(const Job& job); // jeux PC : images et infos de la boutique Steam
     void searchCoversJob(const Job& job);
     void searchCheatsJob(const Job& job);
     void post(Result result);

@@ -32,6 +32,8 @@ struct Settings {
     bool autoSaveState = true;
     // Jaquettes et informations
     bool autoScrape = true; // chercher tout seul les nouveaux jeux
+    // Jeux PC installés (Steam, Epic, GOG) ajoutés à la bibliothèque.
+    bool pcGames = true;
     // Bibliothèque : 0 = grille, 1 = liste, 2 = carrousel, 3 = boîtes 3D,
     // 4 = cartouches, 5 = CD
     int libraryView = 0;

@@ -645,10 +645,16 @@ void LibraryScreen::drawDetail(UiContext& ctx, const Game& game, float width, fl
     statBox(dl, ImVec2(x0 + boxW + boxGap, y), ImVec2(x0 + innerW, y + boxH), "DERNIÈRE PARTIE",
             formatAgo(record ? record->lastPlayed : 0));
     y += boxH + boxGap;
-    statBox(dl, ImVec2(x0, y), ImVec2(x0 + boxW, y + boxH), "JOUEURS",
-            info && info->players > 0 ? std::to_string(info->players) : std::string("—"));
-    statBox(dl, ImVec2(x0 + boxW + boxGap, y), ImVec2(x0 + innerW, y + boxH), "SAUVEGARDES",
-            saves > 0 ? std::to_string(saves) : std::string(lang::tr("Aucune")));
+    if (game.system->pc) { // (jeu PC : sa boutique et sa taille)
+        statBox(dl, ImVec2(x0, y), ImVec2(x0 + boxW, y + boxH), "BOUTIQUE", game.store);
+        statBox(dl, ImVec2(x0 + boxW + boxGap, y), ImVec2(x0 + innerW, y + boxH), "TAILLE",
+                game.size ? formatSize(game.size) : std::string("—"));
+    } else {
+        statBox(dl, ImVec2(x0, y), ImVec2(x0 + boxW, y + boxH), "JOUEURS",
+                info && info->players > 0 ? std::to_string(info->players) : std::string("—"));
+        statBox(dl, ImVec2(x0 + boxW + boxGap, y), ImVec2(x0 + innerW, y + boxH), "SAUVEGARDES",
+                saves > 0 ? std::to_string(saves) : std::string(lang::tr("Aucune")));
+    }
     y += boxH + px(18.0f);
 
     // Les actions (en bas du panneau s'il y a la place).
@@ -658,15 +664,20 @@ void LibraryScreen::drawDetail(UiContext& ctx, const Game& game, float width, fl
     const bool canResume = !game.system->external() && fileTime(autoState) > 0;
     const bool canPlay = ctx.library.hasCore(game);
     ImGui::SetCursorScreenPos(ImVec2(x0, y));
-    if (button(canResume ? "Reprendre##detail" : "Commencer##detail",
+    if (button(canResume ? "Reprendre##detail" : game.system->pc ? "Jouer##detail" : "Commencer##detail",
                {.style = ButtonStyle::Accent, .icon = draw::Icon::Play, .height = 48.0f, .width = designW,
                 .fontSize = 15.0f, .disabled = !canPlay,
                 .tooltip = canPlay ? nullptr : "L'émulateur de cette console est manquant"}))
         ctx.play(game, canResume ? autoState : std::filesystem::path());
     ImGui::SetCursorScreenPos(ImVec2(x0, y + px(56.0f)));
-    if (button("Jouer en ligne##detail", {.style = ButtonStyle::Outline, .icon = draw::Icon::Users, .height = 44.0f,
-                                          .width = designW}))
+    if (game.system->pc) {
+        if (button("Ouvrir le dossier du jeu##detail", {.style = ButtonStyle::Outline, .icon = draw::Icon::Folder,
+                                                        .height = 44.0f, .width = designW}))
+            openFolder(game.path);
+    } else if (button("Jouer en ligne##detail", {.style = ButtonStyle::Outline, .icon = draw::Icon::Users, .height = 44.0f,
+                                                 .width = designW})) {
         ctx.nav.go(Screen::Friends);
+    }
     ImGui::SetCursorScreenPos(ImVec2(x0, y + px(106.0f)));
     if (button("Options du jeu##detail", {.style = ButtonStyle::Ghost, .height = 40.0f, .width = designW}))
         ctx.nav.openGame(game);

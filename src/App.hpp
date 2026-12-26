@@ -49,6 +49,11 @@ struct AppOptions {
     std::filesystem::path dataDir; // contient cores/, bios/, roms/, saves/
     std::filesystem::path core;    // si fourni : lancement direct d'un jeu
     std::filesystem::path rom;
+    // --play <jeu> : raccourci du Bureau ou de Steam. Le jeu démarre tout de
+    // suite, et Nexo Retro se ferme avec lui.
+    std::filesystem::path play;
+    bool dataDirGiven = false;
+    std::filesystem::path testPc;  // --test-pc <dossier> : faux Steam/Epic (tests)     // --data donné (le répéter dans les raccourcis)
     // Mode test : quitter après N images, en écrivant une capture d'écran.
     long long maxFrames = 0;
     std::filesystem::path exitScreenshot;
@@ -167,6 +172,7 @@ private:
     void loadState();
     void takeScreenshot();
     bool launchExternal(const Game& game); // Switch, Xbox, PS3... : émulateur externe
+    bool launchPc(const Game& game);       // jeu PC : lancé par sa boutique
     void updateExternal();                 // compte le temps de jeu quand il se ferme
 
     std::filesystem::path dir(const char* name) const { return paths::data(m_options.dataDir, name); }
@@ -276,6 +282,15 @@ private:
     std::filesystem::path m_externalGame;
     long long m_externalStart = 0;
     Uint64 m_externalChecked = 0;
+    // Jeu PC en cours : son dossier. Le temps de jeu court tant qu'un
+    // programme de ce dossier est ouvert (la boutique met parfois une minute
+    // à le lancer : on l'attend jusqu'à pcDeadline).
+    std::filesystem::path m_pcGame;
+    long long m_pcStart = 0;
+    bool m_pcSeen = false;
+    Uint64 m_pcDeadline = 0;
+    Uint64 m_pcChecked = 0;
+    bool m_playFromShortcut = false; // lancé par --play : se fermer avec le jeu
     Uint64 m_biosChecked = 0; // dernière vérification du dossier bios/
     std::filesystem::path m_sramFile;
     std::filesystem::path m_stateFile;

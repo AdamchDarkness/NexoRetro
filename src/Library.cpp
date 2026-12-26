@@ -1,5 +1,6 @@
 #include "Library.hpp"
 
+#include "PcGames.hpp"
 #include "UserData.hpp"
 #include "Utf8.hpp"
 
@@ -71,6 +72,9 @@ constexpr System kSystems[] = {
     // Arcade et Neo Geo : un jeu = un .zip (un "romset"), dont le nom est
     // imposé par l'émulateur ("kof98.zip"). FBNeo est le core de référence
     // pour jouer en ligne (c'est celui de Fightcade) ; MAME en secours.
+    // Les jeux PC installés (Steam, Epic, GOG) : trouvés dans les boutiques,
+    // pas dans roms/ (voir PcGames.cpp).
+    {"pc", "Jeux PC", "PC", 0x3D8BD9, "", "", "", nullptr, nullptr, nullptr, nullptr, true},
     {"arcade", "Arcade", "ARC", 0xC2410C, "fbneo_libretro.dll", "zip 7z", "arcade mame fbneo fba cps capcom",
      "mame2003_plus_libretro.dll mame_libretro.dll"},
     {"neogeo", "Neo Geo", "NEO", 0xA16207, "fbneo_libretro.dll", "zip 7z", "neogeo neo-geo",
@@ -336,6 +340,8 @@ void Library::scan(const UserData& userData)
 
     // 1. roms/<console>/ : la console est donnée par le dossier.
     for (const System& system : kSystems) {
+        if (system.pc)
+            continue; // (pas de dossier roms/pc : voir l'étape 4)
         const fs::path dir = m_romsDir / system.id;
         fs::create_directories(dir, ec);
         walk(dir, [&](const fs::path& file) {
@@ -362,6 +368,29 @@ void Library::scan(const UserData& userData)
             if (const System* system = guessSystem(file))
                 add(file, *system);
         });
+    }
+
+    // 4. Les jeux PC installés (Steam, Epic, GOG), si l'option est active.
+    if (m_pcGames) {
+        const System* pc = systemById("pc");
+        for (pcgames::Found& f : pcgames::detect()) {
+            if (!seen.insert(UserData::keyOf(f.installDir)).second || userData.isHidden(f.installDir))
+                continue;
+            Game game;
+            game.title = std::move(f.title);
+            game.path = std::move(f.installDir);
+            game.system = pc;
+            game.size = f.size;
+            game.store = std::move(f.store);
+            game.launch = std::move(f.launch);
+            game.exe = std::move(f.exe);
+            game.args = std::move(f.args);
+            game.workDir = std::move(f.workDir);
+            game.steamAppId = std::move(f.steamAppId);
+            if (const GameRecord* r = userData.find(game.path); r && !r->title.empty())
+                game.title = r->title;
+            m_games.push_back(std::move(game));
+        }
     }
 
     // Tri alphabétique sans tenir compte des majuscules.
@@ -482,6 +511,8 @@ void Library::refine(const std::function<bool(Game&)>& change)
 bool Library::hasCore(const Game& game) const
 {
     std::error_code ec;
+    if (game.system->pc)
+        return true; // (sa boutique le lance)
     if (game.system->external()) {
         const fs::path exe = externalPath(*game.system);
         return !exe.empty() && fs::is_regular_file(exe, ec);
@@ -491,6 +522,8 @@ bool Library::hasCore(const Game& game) const
 
 fs::path Library::externalPath(const System& system) const
 {
+    if (!system.externalExe)
+        return {}; // (jeux PC : pas d'émulateur)
     // Le chemin choisi dans Paramètres, sinon le programme rangé dans cores/.
     const auto it = m_externalPaths.find(system.id);
     if (it != m_externalPaths.end() && !it->second.empty())

@@ -1503,6 +1503,19 @@ void SettingsScreen::draw(UiContext& ctx)
                 onSecond();
             return false;
         };
+        // Les jeux PC déjà installés (Steam, Epic, GOG) dans la bibliothèque.
+        {
+            int pcCount = 0;
+            for (const Game& g : ctx.library.games())
+                pcCount += g.system->pc;
+            const std::string detail = s.pcGames ? "Steam, Epic Games et GOG : " + std::to_string(pcCount) +
+                                                       (pcCount > 1 ? " jeux trouvés" : " jeu trouvé") + ", lancés depuis Nexo Retro"
+                                                 : std::string("Ajouter à la bibliothèque les jeux installés avec Steam, Epic Games et GOG");
+            if (settingRow("Jeux PC installés", detail.c_str(), w, px(46.0f), [&] { return toggle("##pcGames", &s.pcGames); })) {
+                ctx.settingsChanged();
+                ctx.rescan();
+            }
+        }
         // Tout Nexo Retro sur une clé USB (la copie se fait en arrière-plan).
         if (ctx.portableCopy.busy()) {
             char progress[32];

@@ -92,6 +92,7 @@ void printUsage()
         "        [--frames <n> [--screenshot <fichier.bmp>]]   (tests automatiques)\n"
         "        [--screen home|library|game|covers|add|bios|friends|settings|pads|infos] [--menu]\n"
         "        [--clavier | --manette N]   (deux émulateurs sur le même PC)\n"
+        "        [--play <jeu>]   (lance ce jeu, puis se ferme avec lui : raccourcis)\n"
         "        [--console]   (affiche le journal dans un terminal ; il est aussi dans NexoRetro.log)\n"
         "\n"
         "Sans argument, ouvre la bibliothèque de jeux. Le dossier de données\n"
@@ -106,8 +107,14 @@ bool parseArgs(int argc, char** argv, AppOptions& out)
         // copie. Permet de comparer avec == au lieu de strcmp().
         // SDL nous donne les arguments en UTF-8, d'où fromUtf8().
         const std::string_view arg = argv[i];
-        if (arg == "--data" && i + 1 < argc)
+        if (arg == "--data" && i + 1 < argc) {
             out.dataDir = fromUtf8(argv[++i]);
+            out.dataDirGiven = true;
+        }
+        else if (arg == "--test-pc" && i + 1 < argc)
+            out.testPc = fromUtf8(argv[++i]);
+        else if (arg == "--play" && i + 1 < argc)
+            out.play = fromUtf8(argv[++i]);
         else if (arg == "--frames" && i + 1 < argc)
             out.maxFrames = std::atoll(argv[++i]);
         else if (arg == "--screenshot" && i + 1 < argc)

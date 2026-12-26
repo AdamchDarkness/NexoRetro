@@ -1,7 +1,9 @@
 // Fiche du jeu : grande jaquette, informations, Jouer, favori, statistiques,
 // sauvegardes d'état, et la fenêtre "Changer la jaquette".
 
+#include "../Hash.hpp"
 #include "../Lang.hpp"
+#include "../Shortcuts.hpp"
 #include "../Trash.hpp"
 #include "../Utf8.hpp"
 #include "../WiiControllers.hpp"
@@ -13,6 +15,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
+#include <utility>
 
 namespace fs = std::filesystem;
 using theme::px;
@@ -117,6 +120,42 @@ std::string coreName(const std::string& file)
     return name;
 }
 
+// Ce que lance un raccourci de ce jeu : Nexo Retro (--play), ou, pour un
+// jeu PC, le jeu lui-même (son programme, ou l'adresse de sa boutique, que
+// l'Explorateur de Windows sait ouvrir).
+shortcuts::Target shortcutTarget(UiContext& ctx, const Game& game)
+{
+    shortcuts::Target t;
+    t.title = game.title;
+    if (game.system->pc && game.launch.empty()) {
+        t.program = game.exe;
+        t.args = game.args;
+        t.workDir = game.workDir;
+    } else if (game.system->pc) {
+        t.program = shortcuts::explorerProgram();
+        t.args = game.launch;
+    } else {
+        t.program = shortcuts::currentProgram();
+        if (ctx.customDataDir)
+            t.args = "--data \"" + toUtf8(ctx.dataDir) + "\" ";
+        t.args += "--play \"" + toUtf8(fs::path(game.path).make_preferred()) + "\"";
+    }
+    // L'icône : la jaquette du jeu, sinon celle du programme.
+    const GameRecord* record = ctx.userData.find(game.path);
+    const scrape::GameInfo* info = ctx.scraper.find(game.path);
+    const std::string cover = record && !record->cover.empty() ? record->cover : info ? info->boxart : std::string();
+    char name[32];
+    std::snprintf(name, sizeof(name), "%016llx.ico",
+                  static_cast<unsigned long long>(Hasher64::of(UserData::keyOf(game.path) + cover)));
+    const fs::path ico = (ctx.dataDir / "shortcuts" / name).make_preferred();
+    std::error_code ec;
+    if (!cover.empty() && (fs::exists(ico, ec) || shortcuts::makeIcon(fromUtf8(cover), ico)))
+        t.icon = ico;
+    else if (game.system->pc && !game.exe.empty())
+        t.icon = game.exe;
+    return t;
+}
+
 } // namespace
 
 void GameScreen::draw(UiContext& ctx)
@@ -204,6 +243,38 @@ void GameScreen::draw(UiContext& ctx)
         m_deleteFiles = false; // par défaut, on ne touche pas au fichier
         m_openDelete = true;
     }
+    // Lancer le jeu sans ouvrir Nexo Retro : Bureau, Steam.
+    ImGui::SameLine(0.0f, px(2.0f));
+    ImGui::SetCursorPosY(ImGui::GetCursorPosY() - px(4.0f));
+    const bool testShortcuts = std::exchange(ctx.nav.testShortcuts, false);
+    if (testShortcuts ||
+        button("Raccourci sur le Bureau##desktop", {.style = ButtonStyle::Ghost, .icon = draw::Icon::Home, .height = 30.0f,
+                                                    .fontSize = 13.0f,
+                                                    .tooltip = "Une icône sur le Bureau qui lance directement ce jeu"})) {
+        std::string error;
+        if (shortcuts::createDesktop(shortcutTarget(ctx, game), error))
+            ctx.notify("Raccourci créé sur le Bureau : « " + game.title + " »");
+        else
+            ctx.notify("Raccourci impossible : " + std::string(lang::tr(error)));
+    }
+    if (game.store != "Steam") { // (un jeu Steam y est déjà)
+        ImGui::SameLine(0.0f, px(2.0f));
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() - px(4.0f));
+        if (testShortcuts ||
+            button("Ajouter à Steam##steam", {.style = ButtonStyle::Ghost, .icon = draw::Icon::Plus, .height = 30.0f,
+                                              .fontSize = 13.0f,
+                                              .tooltip = "Comme « jeu non-Steam », avec sa jaquette : jouable depuis Steam "
+                                                         "et son mode Big Picture"})) {
+            const scrape::GameInfo* online = ctx.scraper.find(game.path);
+            const std::string cover = !record.cover.empty() ? record.cover : online ? online->boxart : std::string();
+            std::string error;
+            if (shortcuts::addToSteam(shortcutTarget(ctx, game), fromUtf8(cover),
+                                      online ? fromUtf8(online->snap) : fs::path(), error))
+                ctx.notify("Ajouté à Steam : « " + game.title + " » apparaîtra au prochain démarrage de Steam");
+            else
+                ctx.notify("Steam : " + std::string(lang::tr(error)));
+        }
+    }
     space(4.0f);
     textWrapped(game.title, 56.0f, Weight::ExtraBold, theme::Ink, rightW);
     space(2.0f);
@@ -226,13 +297,18 @@ void GameScreen::draw(UiContext& ctx)
         if (info->players)
             facts.push_back({"Joueurs", info->players > 1 ? "1 à " + std::to_string(info->players) : "1"});
     }
-    std::string format = toUtf8(game.path.extension());
-    if (!format.empty())
-        format.erase(0, 1);
-    for (char& c : format)
-        c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-    facts.push_back({"Format", format});
-    facts.push_back({"Taille", formatSize(game.size)});
+    if (game.system->pc) {
+        facts.push_back({"Boutique", game.store});
+    } else {
+        std::string format = toUtf8(game.path.extension());
+        if (!format.empty())
+            format.erase(0, 1);
+        for (char& c : format)
+            c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        facts.push_back({"Format", format});
+    }
+    if (!game.system->pc) // (jeu PC : sa taille est dans les statistiques)
+        facts.push_back({"Taille", formatSize(game.size)});
     if (!game.region.empty())
         facts.push_back({"Région", game.region});
     // Sur une ou plusieurs lignes, selon la place.
@@ -261,7 +337,10 @@ void GameScreen::draw(UiContext& ctx)
     else if (!info)
         source = "Informations pas encore cherchées : bouton sous la jaquette.";
     else if (info->status == scrape::GameInfo::Status::NotFound)
-        source = "Jeu introuvable dans la base libretro. Vous pouvez choisir une jaquette à la main.";
+        source = game.system->pc ? "Jeu introuvable sur la boutique Steam. Vous pouvez choisir une jaquette à la main."
+                                 : "Jeu introuvable dans la base libretro. Vous pouvez choisir une jaquette à la main.";
+    else if (game.system->pc)
+        source = "Images et informations : boutique Steam (" + info->name + ")";
     else
         source = std::string(info->byCrc ? "Reconnu avec certitude" : "Reconnu d'après le nom du fichier") +
                  " : " + info->name + " (base libretro)";
@@ -272,10 +351,12 @@ void GameScreen::draw(UiContext& ctx)
     if (button("Jouer##play", {.style = ButtonStyle::Accent, .icon = draw::Icon::Play, .height = 54.0f, .fontSize = 16.0f,
                                .disabled = !hasCore, .tooltip = hasCore ? nullptr : "L'émulateur de cette console est manquant"}))
         ctx.play(game, {});
-    sameLine();
-    if (button("Jouer avec un ami##play", {.style = ButtonStyle::Outline, .icon = draw::Icon::Users, .height = 54.0f,
-                                          .fontSize = 15.0f, .tooltip = "Créer un salon et inviter des amis"}))
-        ctx.nav.go(Screen::Friends);
+    if (!game.system->pc) { // (un jeu PC a son propre jeu en ligne)
+        sameLine();
+        if (button("Jouer avec un ami##play", {.style = ButtonStyle::Outline, .icon = draw::Icon::Users, .height = 54.0f,
+                                              .fontSize = 15.0f, .tooltip = "Créer un salon et inviter des amis"}))
+            ctx.nav.go(Screen::Friends);
+    }
     sameLine();
     if (!game.system->external()) {
         // Codes de triche : le nombre de codes actifs, s'il y en a.
@@ -409,15 +490,29 @@ void GameScreen::draw(UiContext& ctx)
     ImGui::SameLine(0.0f, statGap);
     statCard("last", "Dernière partie", formatAgo(record.lastPlayed), statW);
     ImGui::SameLine(0.0f, statGap);
-    statCard("core", "Émulateur",
-             game.system->external() ? std::string(game.system->externalName) : coreName(ctx.library.coreFileFor(game)),
-             statW);
-    ImGui::SameLine(0.0f, statGap);
-    statCard("bios", "BIOS", biosText, statW, biosColor, biosIcon);
+    if (game.system->pc) {
+        statCard("core", "Lancé par", game.store, statW);
+        ImGui::SameLine(0.0f, statGap);
+        statCard("bios", "Taille", game.size ? formatSize(game.size) : std::string("—"), statW);
+    } else {
+        statCard("core", "Émulateur",
+                 game.system->external() ? std::string(game.system->externalName) : coreName(ctx.library.coreFileFor(game)),
+                 statW);
+        ImGui::SameLine(0.0f, statGap);
+        statCard("bios", "BIOS", biosText, statW, biosColor, biosIcon);
+    }
     space(12.0f);
 
     // Émulateur externe : ses sauvegardes et ses états, c'est lui qui les gère.
-    if (game.system->external()) {
+    if (game.system->pc) {
+        text("Sauvegardes", 18.0f, Weight::ExtraBold);
+        textWrapped("Ce jeu PC se lance avec " + game.store +
+                        " : ses sauvegardes, ses options et ses mises à jour restent gérées par le jeu et sa boutique.",
+                    14.0f, Weight::Medium, theme::Muted, std::min(rightW, px(640.0f)));
+        if (button("Ouvrir le dossier du jeu##pcDir",
+                   {.style = ButtonStyle::Ghost, .icon = draw::Icon::Folder, .height = 34.0f, .fontSize = 13.0f}))
+            openFolder(game.path);
+    } else if (game.system->external()) {
         text("Sauvegardes", 18.0f, Weight::ExtraBold);
         textWrapped(std::string("Ce jeu tourne dans ") + game.system->externalName +
                         ", un émulateur externe : c'est lui qui gère ses sauvegardes, ses options et ses manettes.",
@@ -526,7 +621,15 @@ void GameScreen::drawDelete(UiContext& ctx, const Game& game)
         space(8.0f);
 
         // Option : supprimer aussi le fichier (et les pistes d'un .cue).
-        const std::vector<std::filesystem::path> files = Library::filesOf(game.path);
+        // Jamais pour un jeu PC : on le désinstalle depuis sa boutique.
+        if (game.system->pc)
+            m_deleteFiles = false;
+        const std::vector<std::filesystem::path> files =
+            game.system->pc ? std::vector<std::filesystem::path>{} : Library::filesOf(game.path);
+        if (game.system->pc) {
+            textWrapped("Le jeu reste installé : pour le désinstaller, passez par " + game.store + ".", 13.0f,
+                        Weight::Medium, theme::Muted, width);
+        } else {
         const ImVec2 rowPos = ImGui::GetCursorPos();
         toggle("##deleteFiles", &m_deleteFiles);
         ImGui::SetCursorPos(ImVec2(rowPos.x + px(58.0f), rowPos.y - px(2.0f)));
@@ -543,6 +646,7 @@ void GameScreen::drawDelete(UiContext& ctx, const Game& game)
             textWrapped("Sinon, le fichier reste sur le disque ; Paramètres > Dossiers permet de réafficher le jeu.",
                         12.0f, Weight::Medium, theme::Muted, width - px(58.0f));
         ImGui::EndGroup();
+        } // (fin de l'option « supprimer le fichier »)
         space(12.0f);
 
         const float buttonsW = px(110.0f + 10.0f + 170.0f);

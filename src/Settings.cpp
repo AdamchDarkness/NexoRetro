@@ -36,6 +36,7 @@ void Settings::load(const std::filesystem::path& file)
         else if (key == "fastForwardSpeed") fastForwardSpeed = number;
         else if (key == "autoSaveState") autoSaveState = number != 0;
         else if (key == "autoScrape") autoScrape = number != 0;
+        else if (key == "pcGames") pcGames = number != 0;
         else if (key == "nickname" && !value.empty()) nickname = value;
         else if (key == "libraryView") libraryView = std::clamp(number, 0, 5);
         else if (key == "uiZoom") uiZoom = std::clamp(number, 80, 150);
@@ -111,6 +112,7 @@ void Settings::save(const std::filesystem::path& file) const
         << "fastForwardSpeed=" << fastForwardSpeed << '\n'
         << "autoSaveState=" << autoSaveState << '\n'
         << "autoScrape=" << autoScrape << '\n'
+        << "pcGames=" << pcGames << '\n'
         << "nickname=" << nickname << '\n'
         << "libraryView=" << libraryView << '\n'
         << "uiZoom=" << uiZoom << '\n'

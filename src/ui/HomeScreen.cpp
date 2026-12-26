@@ -158,9 +158,13 @@ void drawHero(UiContext& ctx, const std::vector<const Game*>& games, int& index,
                 .disabled = !canPlay, .tooltip = canPlay ? nullptr : "L'émulateur de cette console est manquant"}))
         ctx.play(game, canResume ? autoState : std::filesystem::path());
     sameLine(10.0f);
-    if (button("Jouer avec un ami##hero", {.style = ButtonStyle::Outline, .icon = draw::Icon::Users, .height = 48.0f,
-                                          .fontSize = 15.0f}))
+    if (game.system->pc) { // (jeu PC : pas de salon Nexo Retro)
+        if (button("Fiche du jeu##hero", {.style = ButtonStyle::Outline, .height = 48.0f, .fontSize = 15.0f}))
+            ctx.nav.openGame(game);
+    } else if (button("Jouer avec un ami##hero", {.style = ButtonStyle::Outline, .icon = draw::Icon::Users, .height = 48.0f,
+                                                 .fontSize = 15.0f})) {
         ctx.nav.go(Screen::Friends);
+    }
     const bool favorite = record && record->favorite;
     const ImVec2 favPos(ImGui::GetItemRectMax().x + px(10.0f), y);
     if (heroRoundButton("##heroFav", favorite ? draw::Icon::Heart : draw::Icon::HeartOutline, favPos, px(48.0f),

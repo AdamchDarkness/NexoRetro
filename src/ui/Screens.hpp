@@ -65,6 +65,7 @@ struct Navigation {
     bool speedrunLaunch = false;    // le prochain jeu lancé l'est depuis l'écran Speedrun (chrono affiché)
     bool openFilters = false;       // bibliothèque : ouvrir la fenêtre des filtres (tests)
     bool openViews = false;         // bibliothèque : ouvrir le menu « Vue » (tests)
+    bool testShortcuts = false;     // fiche du jeu : créer ses raccourcis tout de suite (tests)
 
     void go(Screen s) { screen = s; }
     void openGame(const Game& g) { screen = Screen::Game; game = g.path; }
@@ -136,6 +137,8 @@ struct UiContext {
     // Mise à jour de Nexo Retro (voir AppUpdater.hpp). Renseignés par App
     // juste après la construction : d'où les valeurs par défaut.
     AppUpdater* appUpdater = nullptr;
+    // Nexo Retro lancé avec --data : les raccourcis le répètent.
+    bool customDataDir = false;
     // "Installer maintenant" : télécharge si besoin, puis ferme l'appli et
     // lance l'installateur (jamais pendant une partie en ligne).
     std::function<void()> installUpdate;

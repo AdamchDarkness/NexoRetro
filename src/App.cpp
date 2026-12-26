@@ -11,6 +11,8 @@
 #include "LibraryTools.hpp"
 #include "ExternalProcess.hpp"
 #include "ExternalSetup.hpp"
+#include "PcGames.hpp"
+#include "Shortcuts.hpp"
 #include "WiiControllers.hpp"
 #include "SaveFiles.hpp"
 #include "CoreOptions.hpp"
@@ -93,8 +95,11 @@ App::App(AppOptions options)
                         }
                         return;
                     }
+                    // Jeu PC : sa boutique (Steam, Epic, GOG) le lance.
+                    if (game.system->pc)
+                        launchPc(game);
                     // Switch, Xbox, PS3... : un programme à part lance le jeu.
-                    if (game.system->external())
+                    else if (game.system->external())
                         launchExternal(game);
                     else
                         m_pendingLaunch = LaunchRequest{m_library.corePath(game), game.path, state};
@@ -226,6 +231,7 @@ App::App(AppOptions options)
 {
     m_covers.setScraper(&m_scraper);
     m_context.appUpdater = &m_appUpdater;
+    m_context.customDataDir = m_options.dataDirGiven;
     m_context.installUpdate = [this] { installAppUpdate(); };
 }
 
@@ -357,6 +363,10 @@ bool App::init()
         return false;
     applySettings();
 
+    if (!m_options.testPc.empty()) {
+        pcgames::setTestRoot(m_options.testPc);
+        shortcuts::setDesktopForTests(m_options.testPc / "Desktop");
+    }
     rescan();
     m_nav.screen = screenFromName(m_options.startScreen);
     if (m_options.startScreen == "pad1") {
@@ -379,6 +389,10 @@ bool App::init()
     if (m_options.startScreen == "save" || m_options.startScreen == "cheats") {
         m_nav.screen = ui::Screen::Game;
         (m_options.startScreen == "save" ? m_nav.openSave : m_nav.openCheats) = true;
+    }
+    if (m_options.startScreen == "shortcuts") { // (tests : raccourcis du premier jeu)
+        m_nav.screen = ui::Screen::Game;
+        m_nav.testShortcuts = true;
     }
     if (m_options.startScreen == "delete") {
         m_nav.screen = ui::Screen::Game;
@@ -523,6 +537,20 @@ bool App::init()
     }
     if (directLaunch && !launch(m_options.core, m_options.rom, {}))
         return false;
+    // --play : un raccourci (Bureau, Steam) lance directement ce jeu.
+    if (!m_options.play.empty()) {
+        const Game* game = m_library.find(m_options.play);
+        if (!game) {
+            m_ui.notify("Jeu introuvable : " + toUtf8(m_options.play));
+        } else {
+            m_playFromShortcut = true;
+            m_nav.openGame(*game);
+            m_context.play(*game, {});
+            // Un jeu PC part dans sa boutique : Nexo Retro n'a plus rien à faire.
+            if (game->system->pc)
+                m_running = false;
+        }
+    }
     // --menu : le menu pause s'ouvre après une seconde de jeu (voir run()),
     // le temps que le core ait décrit ses boutons.
     return true;
@@ -1977,6 +2005,8 @@ void App::closeGame()
 
 void App::returnToInterface()
 {
+    if (m_playFromShortcut)
+        m_running = false; // lancé par un raccourci : on se ferme avec le jeu
     closeGame();
     restartGraphics();
     // (En Big Picture, on revient sur l'écran Big Picture, toujours en plein écran.)
@@ -2038,8 +2068,9 @@ void App::applySettings()
     // La langue de l'interface (fichiers assets/lang/<code>.txt).
     if (lang::current() != m_settings.language)
         lang::setLanguage(paths::base() / "assets" / "lang", m_settings.language);
+    m_library.setPcGamesEnabled(m_settings.pcGames);
     for (const System& s : Library::systems())
-        if (s.external()) {
+        if (s.external() && !s.pc) {
             const auto it = m_settings.externalPaths.find(s.id);
             m_library.setExternalPath(s.id, it == m_settings.externalPaths.end() ? fs::path() : fromUtf8(it->second));
         }
@@ -2087,8 +2118,43 @@ bool App::launchExternal(const Game& game)
     return true;
 }
 
+bool App::launchPc(const Game& game)
+{
+    std::string error;
+    if (!pcgames::launch(game, error)) {
+        m_ui.notify(game.title + " : " + error);
+        return false;
+    }
+    m_pcGame = game.path;
+    m_pcStart = now();
+    m_pcSeen = false;
+    m_pcDeadline = SDL_GetTicks() + 3 * 60 * 1000;
+    m_userData.record(game.path).lastPlayed = m_pcStart;
+    m_userData.save();
+    m_ui.notify(game.store.empty() ? game.title + " démarre" : game.title + " démarre avec " + game.store);
+    return true;
+}
+
 void App::updateExternal()
 {
+    // Jeu PC : toutes les 2 secondes, un de ses programmes est-il ouvert ?
+    if (!m_pcGame.empty() && SDL_GetTicks() - m_pcChecked >= 2000) {
+        m_pcChecked = SDL_GetTicks();
+        if (pcgames::runningFrom(m_pcGame)) {
+            if (!m_pcSeen)
+                m_pcStart = now(); // (le temps passé dans le lanceur ne compte pas)
+            m_pcSeen = true;
+        } else if (m_pcSeen || SDL_GetTicks() > m_pcDeadline) {
+            if (m_pcSeen) {
+                GameRecord& record = m_userData.record(m_pcGame);
+                record.playSeconds += now() - m_pcStart;
+                record.lastPlayed = now();
+                m_userData.save();
+            }
+            m_pcGame.clear();
+        }
+    }
+
     // Une installation en un clic vient de se terminer : on retient où est
     // le programme, comme s'il avait été choisi dans Paramètres.
     if (const std::optional<ExternalInstaller::Result> installed = m_installer.takeResult();
@@ -2131,6 +2197,8 @@ void App::updateExternal()
     record.lastPlayed = now();
     m_userData.save();
     m_external.reset();
+    if (m_playFromShortcut)
+        m_running = false; // lancé par un raccourci : on se ferme avec l'émulateur
 }
 
 void App::setMenuOpen(bool open)

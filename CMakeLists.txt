@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(NexoRetro VERSION 0.8.0 LANGUAGES C CXX)
+project(NexoRetro VERSION 0.9.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -172,6 +172,8 @@ set(NEXO_SOURCES
     src/UiSounds.cpp
     # Les données : jeux, BIOS, réglages, historique.
     src/Library.cpp
+    src/PcGames.cpp
+    src/Shortcuts.cpp
     src/UserData.cpp
     src/Settings.cpp
     src/Bios.cpp

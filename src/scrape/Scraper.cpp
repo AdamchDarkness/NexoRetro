@@ -2,6 +2,7 @@
 
 #include "../Hash.hpp"
 #include "../Json.hpp"
+#include "../PcGames.hpp"
 #include "../PortablePath.hpp"
 #include "../UserData.hpp"
 #include "../Utf8.hpp"
@@ -10,6 +11,7 @@
 
 #include <SDL3/SDL.h>
 
+#include <cctype>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -525,6 +527,7 @@ void Scraper::request(const Game& game, bool force)
     job.title = game.title;
     job.region = game.region;
     job.size = game.size;
+    job.steamAppId = game.steamAppId;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         m_queue.push_back(std::move(job));
@@ -803,6 +806,8 @@ void Scraper::worker()
 
 GameInfo Scraper::scrapeGame(const Job& job)
 {
+    if (job.systemId == "pc")
+        return scrapePc(job);
     Cache& cache = *m_cache;
     GameInfo info;
     info.time = now();
@@ -906,6 +911,131 @@ GameInfo Scraper::scrapeGame(const Job& job)
     return info;
 }
 
+// Jeux PC : la boutique Steam a une jaquette (600 x 900), une grande image
+// et une fiche (genre, studio, date) pour presque tous les jeux, y compris
+// ceux achetés sur Epic ou GOG (retrouvés sur Steam par leur nom).
+GameInfo Scraper::scrapePc(const Job& job)
+{
+    Cache& cache = *m_cache;
+    cache.networkError = false;
+    GameInfo info;
+    info.time = now();
+    info.database = "Steam";
+    // Seulement les lettres et chiffres, en minuscules : "DOOM Eternal™" == "doom eternal".
+    auto simple = [](const std::string& text) {
+        std::string out;
+        for (const char c : text)
+            if (std::isalnum(static_cast<unsigned char>(c)))
+                out += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return out;
+    };
+
+    std::string id = job.steamAppId;
+    if (id.empty()) {
+        const net::HttpResponse r = cache.http.get(
+            "https://store.steampowered.com/api/storesearch/?l=french&cc=FR&term=" + net::urlEncode(job.title), &m_stop);
+        if (r.status == 0)
+            cache.networkError = true;
+        json::Value root;
+        if (r.ok() && json::Parser(r.body).parse(root))
+            if (const json::Value* items = root.get("items"))
+                for (const json::Value& item : items->items)
+                    if (simple(item.string("name")) == simple(job.title)) {
+                        const json::Value* found = item.get("id");
+                        id = found ? found->text : std::string();
+                        break;
+                    }
+    }
+    if (id.empty() || m_stop)
+        return info;
+
+    // La fiche.
+    std::string headerUrl;
+    {
+        const net::HttpResponse r =
+            cache.http.get("https://store.steampowered.com/api/appdetails?l=french&appids=" + id, &m_stop);
+        if (r.status == 0)
+            cache.networkError = true;
+        json::Value root;
+        const json::Value* data = nullptr;
+        if (r.ok() && json::Parser(r.body).parse(root))
+            if (const json::Value* app = root.get(id))
+                data = app->get("data");
+        if (data) {
+            info.name = data->string("name");
+            auto first = [&](const char* key, const char* field) {
+                const json::Value* list = data->get(key);
+                if (!list || list->items.empty())
+                    return std::string();
+                return field ? list->items.front().string(field) : list->items.front().text;
+            };
+            info.developer = first("developers", nullptr);
+            info.publisher = first("publishers", nullptr);
+            info.genre = first("genres", "description");
+            // "12 nov. 2004" : l'année est le dernier nombre à 4 chiffres.
+            if (const json::Value* release = data->get("release_date")) {
+                const std::string date = release->string("date");
+                for (size_t i = 0; i + 4 <= date.size(); ++i)
+                    if (std::isdigit(static_cast<unsigned char>(date[i])) && std::isdigit(static_cast<unsigned char>(date[i + 1])) &&
+                        std::isdigit(static_cast<unsigned char>(date[i + 2])) && std::isdigit(static_cast<unsigned char>(date[i + 3])))
+                        info.year = std::atoi(date.substr(i, 4).c_str());
+            }
+            headerUrl = data->string("header_image");
+        }
+    }
+
+    // Les images : dans le cache de Steam s'il est installé, sinon en ligne.
+    const fs::path dir = m_dir / "steam";
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    auto isImage = [](const std::string& b) {
+        return b.size() > 4 && ((static_cast<unsigned char>(b[0]) == 0xFF && static_cast<unsigned char>(b[1]) == 0xD8) || isPng(b));
+    };
+    auto fetch = [&](const std::string& kind, const std::vector<std::string>& localNames,
+                     const std::vector<std::string>& urls) -> std::string {
+        const fs::path file = dir / (id + "_" + kind + ".jpg");
+        if (fs::exists(file, ec))
+            return toUtf8(file);
+        if (const fs::path steam = pcgames::steamDir(); !steam.empty()) {
+            const fs::path local = steam / "appcache" / "librarycache";
+            for (const std::string& name : localNames) {
+                // Ancienne forme : <id>_library_600x900.jpg ; nouvelle : <id>/.../library_600x900.jpg
+                if (fs::is_regular_file(local / (id + "_" + name), ec) &&
+                    fs::copy_file(local / (id + "_" + name), file, fs::copy_options::overwrite_existing, ec))
+                    return toUtf8(file);
+                for (auto it = fs::recursive_directory_iterator(local / id, ec); !ec && it != fs::recursive_directory_iterator();
+                     it.increment(ec))
+                    if (it->path().filename() == fromUtf8(name) &&
+                        fs::copy_file(it->path(), file, fs::copy_options::overwrite_existing, ec))
+                        return toUtf8(file);
+                ec.clear();
+            }
+        }
+        for (const std::string& url : urls) {
+            if (url.empty() || m_stop)
+                continue;
+            const net::HttpResponse r = cache.http.get(url, &m_stop);
+            if (r.status == 0)
+                cache.networkError = true;
+            if (r.ok() && isImage(r.body) && writeFile(file, r.body))
+                return toUtf8(file);
+        }
+        return {};
+    };
+    const std::string cdn = "https://cdn.cloudflare.steamstatic.com/steam/apps/" + id + "/";
+    info.boxart = fetch("cover", {"library_600x900_2x.jpg", "library_600x900.jpg"},
+                        {cdn + "library_600x900_2x.jpg", cdn + "library_600x900.jpg"});
+    info.snap = fetch("hero", {"library_hero.jpg"}, {cdn + "library_hero.jpg", headerUrl, cdn + "header.jpg"});
+    info.titleScreen = fetch("header", {"header.jpg"}, {headerUrl, cdn + "header.jpg"});
+    if (info.boxart.empty())
+        info.boxart = info.titleScreen; // (vieux jeux sans jaquette portrait)
+    if (info.name.empty())
+        info.name = job.title;
+    info.byCrc = !job.steamAppId.empty(); // numéro Steam : certain
+    info.status = !info.boxart.empty() || !info.developer.empty() ? GameInfo::Status::Found : GameInfo::Status::NotFound;
+    return info;
+}
+
 void Scraper::searchCoversJob(const Job& job)
 {
     Cache& cache = *m_cache;
@@ -941,6 +1071,13 @@ std::string boxartUrl(const GameInfo& info)
     if (info.boxart.empty())
         return {};
     const fs::path file = fromUtf8(info.boxart);
+    // Jeu PC : la jaquette vient de Steam (scraper/steam/<id>_cover.jpg).
+    if (file.parent_path().filename() == "steam") {
+        const std::string stem = toUtf8(file.stem());
+        if (const size_t cut = stem.find('_'); cut != std::string::npos && stem.ends_with("_cover"))
+            return "https://cdn.cloudflare.steamstatic.com/steam/apps/" + stem.substr(0, cut) + "/library_600x900.jpg";
+        return {};
+    }
     const std::string name = toUtf8(file.stem());
     const std::string system = toUtf8(file.parent_path().parent_path().filename());
     if (name.size() > 80 || system.empty())

@@ -35,8 +35,12 @@ struct System {
     const char* externalName = nullptr; // "Ryujinx"
     const char* externalExe = nullptr;  // "Ryujinx.exe"
     const char* externalArgs = nullptr; // "{rom}"
+    // Jeux PC (Steam, Epic, GOG) : pas d'émulateur du tout, le jeu est
+    // lancé par sa boutique. Compté comme "externe" (pas de core, pas
+    // d'états de sauvegarde, pas de jeu en ligne par Nexo Retro).
+    bool pc = false;
 
-    bool external() const { return externalExe != nullptr; }
+    bool external() const { return externalExe != nullptr || pc; }
 };
 
 struct Game {
@@ -48,6 +52,14 @@ struct Game {
     // Les seuls cores capables de lancer CE jeu (ex. un jeu d'arcade que
     // seul MAME connaît). nullptr = ceux de la console.
     const char* preferredCores = nullptr;
+    // Jeu PC (console "pc", voir PcGames.hpp) : path est son dossier
+    // d'installation, et voici comment le lancer.
+    std::string store;             // "Steam", "Epic Games", "GOG"
+    std::string launch;            // adresse qui le lance (steam://...) ; vide = exe
+    std::filesystem::path exe;     // son programme, s'il est connu
+    std::string args;
+    std::filesystem::path workDir;
+    std::string steamAppId;        // Steam : son numéro (images, raccourcis)
 };
 
 class Library {
@@ -94,6 +106,8 @@ public:
     // Dossier surveillé injoignable au dernier scan (NAS éteint, clé USB
     // débranchée...) : ses jeux sont absents, mais rien n'est oublié.
     bool isOffline(const std::filesystem::path& folder) const;
+    // Ajouter (ou non) les jeux PC installés au prochain scan.
+    void setPcGamesEnabled(bool enabled) { m_pcGames = enabled; }
     // Un dossier sur le réseau : \\nas\jeux, ou un lecteur réseau (Z:).
     static bool isNetworkPath(const std::filesystem::path& folder);
 
@@ -109,6 +123,7 @@ private:
     std::vector<std::filesystem::path> m_biosFound;
     std::vector<std::string> m_offline; // clés (UserData::keyOf) des dossiers injoignables
     std::map<std::string, std::filesystem::path> m_externalPaths;
+    bool m_pcGames = true;
 };
 
 // "Super Mario World (USA) [!]" -> "Super Mario World"
