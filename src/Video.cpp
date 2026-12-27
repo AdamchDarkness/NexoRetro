@@ -334,7 +334,17 @@ bool Video::createContext(const retro_game_geometry& geometry)
         }
     }
 #else
+#ifdef __APPLE__
+    // macOS n'a que deux OpenGL : le vieux 2.1, ou le profil « core » 3.2 à 4.1.
+    // Notre shader (GLSL 3.30) demande le second, même pour un core qui
+    // voudrait le profil compatibilité. Apple exige aussi le drapeau
+    // « forward compatible » (aucune fonction ancienne) avec le profil core.
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG |
+                                                  (glCore && m_hw.debug_context ? SDL_GL_CONTEXT_DEBUG_FLAG : 0));
+    if (false) {
+#else
     if (glCore && m_hw.context_type == RETRO_HW_CONTEXT_OPENGL) {
+#endif
         // Profil "compatibilité" : l'ancien OpenGL reste disponible. Sans
         // version précise, les pilotes donnent la plus récente possible.
         SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_COMPATIBILITY);

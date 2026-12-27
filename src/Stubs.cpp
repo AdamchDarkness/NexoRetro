@@ -1,25 +1,33 @@
-// Sous Android, ce qui n'existe que sous Windows est remplacé par une
-// version neutre (même interface, voir les .hpp) :
+// Sous Android et macOS, ce qui n'existe que sous Windows est remplacé par
+// une version neutre (même interface, voir les .hpp) :
 //  - Discord (tube nommé de l'appli Discord du PC) : rien à faire ;
 //  - émulateurs externes (Switch, PS3, Xbox : des programmes Windows) : indisponibles ;
-//  - Corbeille de Windows : indisponible (rien n'est supprimé sans elle) ;
-//  - vidéos des runs (Media Foundation) : pas encore sur Android ;
+//  - Corbeille de Windows : indisponible sur Android (rien n'est supprimé
+//    sans elle) ; macOS a la sienne (mac/Trash.mm) ;
+//  - vidéos des runs (Media Foundation) : pas encore ailleurs que sous Windows ;
 //  - mise à jour : on vérifie la dernière version sur GitHub comme sous
-//    Windows, mais l'APK se télécharge depuis la page de la version
-//    (Android demande à l'utilisateur de confirmer chaque installation).
+//    Windows, mais le paquet (APK, DMG) se télécharge depuis la page de la
+//    version (le système demande de confirmer chaque installation).
 
-#include "../AppUpdater.hpp"
-#include "../Discord.hpp"
-#include "../ExternalProcess.hpp"
-#include "../ExternalSetup.hpp"
-#include "../Json.hpp"
-#include "../Trash.hpp"
-#include "../VideoRecorder.hpp"
+#include "AppUpdater.hpp"
+#include "Discord.hpp"
+#include "ExternalProcess.hpp"
+#include "ExternalSetup.hpp"
+#include "Json.hpp"
+#include "Trash.hpp"
+#include "VideoRecorder.hpp"
 
 #include <SDL3/SDL.h>
 
 #ifndef NEXO_VERSION
 #define NEXO_VERSION "0.0.0"
+#endif
+
+// Le nom du système, pour les messages ("Indisponible sur macOS").
+#ifdef __ANDROID__
+#define NEXO_SYSTEM "Android"
+#else
+#define NEXO_SYSTEM "macOS"
 #endif
 
 namespace fs = std::filesystem;
@@ -32,7 +40,7 @@ void DiscordPresence::configure(bool, const std::string&) {}
 void DiscordPresence::set(const Activity&) {}
 std::string DiscordPresence::status() const
 {
-    return "Indisponible sur Android";
+    return "Indisponible sur " NEXO_SYSTEM;
 }
 
 // --- Émulateurs externes ---------------------------------------------------------------------
@@ -55,19 +63,21 @@ SystemFiles systemFiles(const std::string&, const fs::path&, const fs::path&)
 }
 std::string importSystemFiles(const std::string&, const fs::path&, const fs::path&, const std::vector<fs::path>&)
 {
-    return "Indisponible sur Android";
+    return "Indisponible sur " NEXO_SYSTEM;
 }
 void configure(const std::string&, const fs::path&, const fs::path&) {}
 } // namespace external
 
 // --- Corbeille ------------------------------------------------------------------------------
 
+#ifdef __ANDROID__
 bool moveToTrash(const std::vector<fs::path>&, std::string& error)
 {
     // (Sans Corbeille, une suppression serait définitive : on préfère ne rien supprimer.)
     error = "pas de Corbeille sur Android : supprimez le fichier avec le gestionnaire de fichiers";
     return false;
 }
+#endif
 
 // --- Vidéos des runs ------------------------------------------------------------------------
 
@@ -75,7 +85,7 @@ VideoRecorder::~VideoRecorder() = default;
 bool VideoRecorder::start(const fs::path&, double, double)
 {
     std::lock_guard lock(m_mutex);
-    m_error = "Les vidéos des runs ne sont pas encore disponibles sur Android";
+    m_error = "Les vidéos des runs ne sont pas encore disponibles sur " NEXO_SYSTEM;
     return false;
 }
 void VideoRecorder::stop() {}
@@ -149,7 +159,7 @@ void AppUpdater::check(bool automatic)
     m_error.clear();
     m_thread = std::thread([this] {
         Found found;
-        net::HttpClient http("NexoRetro (Android)");
+        net::HttpClient http("NexoRetro (" NEXO_SYSTEM ")");
         const net::HttpResponse response = http.get(kLatestUrl);
         found.status = response.status;
         json::Value release;
@@ -171,8 +181,8 @@ void AppUpdater::check(bool automatic)
 
 void AppUpdater::download()
 {
-    // L'APK se télécharge depuis la page de la version (navigateur), puis
-    // Android demande de confirmer l'installation.
+    // Le paquet (APK, DMG) se télécharge depuis la page de la version
+    // (navigateur), puis le système demande de confirmer l'installation.
     if (!m_page.empty())
         SDL_OpenURL(m_page.c_str());
 }
