@@ -109,11 +109,26 @@ jobs:
       - name: Compiler et créer le DMG
         run: ./outils/creer-dmg.sh ${{ matrix.arch }}
 
+      # Lance l'appli (mode test : 90 images puis capture d'écran) pour
+      # vérifier qu'elle démarre vraiment. Le Mac x86_64 la fait tourner avec
+      # Rosetta. La capture est gardée avec le DMG.
+      - name: Essai de lancement
+        run: |
+          donnees="$RUNNER_TEMP/donnees"
+          mkdir -p "$donnees" dist
+          printf "firstRunDone=1\n" > "$donnees/settings.ini"
+          "build-mac-${{ matrix.arch }}/NexoRetro.app/Contents/MacOS/NexoRetro" --data "$donnees" \
+            --screen home --frames 90 --screenshot "dist/essai-${{ matrix.arch }}.bmp"
+          tail -20 "$donnees/NexoRetro.log"
+          test -s "dist/essai-${{ matrix.arch }}.bmp"
+
       - name: Garder le DMG (artefact)
         uses: actions/upload-artifact@v4
         with:
           name: dmg-${{ matrix.arch }}
-          path: dist/*.dmg
+          path: |
+            dist/*.dmg
+            dist/essai-*.bmp
 
       - name: Ajouter le DMG à la version
         if: inputs.tag != ''
