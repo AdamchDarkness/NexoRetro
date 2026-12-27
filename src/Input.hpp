@@ -16,6 +16,8 @@
 //  - les manettes "génériques" (USB sans marque, sticks arcade...) : SDL ne
 //    voit que des numéros ("bouton 3", "axe 1"). On les accepte aussi.
 
+#include "PadStyle.hpp"
+
 #include <SDL3/SDL.h>
 
 #include <array>
@@ -114,6 +116,24 @@ public:
     };
     std::vector<DeviceInfo> devices() const;
     std::vector<std::string> gamepadNames() const;
+
+    // La marque de la manette du joueur 1 (Xbox si aucune, ou si on ne sait
+    // pas) : pour écrire « Croix » au lieu de « A » sur une PlayStation.
+    PadStyle padStyle() const;
+    // L'état brut d'une manette, pour l'écran de test (Paramètres > Manettes).
+    struct PadSnapshot {
+        bool connected = false;
+        bool known = false; // reconnue par SDL (sinon : boutons numérotés)
+        std::string name;
+        PadStyle style = PadStyle::Xbox;
+        bool buttons[SDL_GAMEPAD_BUTTON_COUNT] = {};
+        float axes[SDL_GAMEPAD_AXIS_COUNT] = {}; // -1..1 (gâchettes : 0..1)
+        int battery = -1;                        // en %, -1 = inconnu ou sur secteur
+        bool canRumble = false;
+    };
+    PadSnapshot snapshot(int device) const;
+    // Fait vibrer une manette (test) pendant ms millisecondes.
+    void rumble(int device, int ms) const;
 
     static const char* bindingName(int binding);  // "B (bouton du bas)"...
     // device = -1 pour le clavier, sinon l'indice dans devices().

@@ -8,7 +8,7 @@
 namespace ui {
 
 enum class PauseAction { None, Resume, SaveState, LoadState, Reset, Screenshot, Fullscreen, Controls, Library, Quit,
-                         ToggleMic, ToggleNetStats, Slots, Achievements };
+                         ToggleMic, ToggleNetStats, Slots, Achievements, TouchLayout };
 
 // Ce que le menu montre en plus pendant une partie en ligne.
 struct OnlineMenu {
@@ -17,6 +17,7 @@ struct OnlineMenu {
     bool micMuted = false;
     bool netStats = false;  // ping et pertes affichés à l'écran
     bool achievements = false; // le jeu a des succès RetroAchievements (entrée "Succès")
+    bool touchPad = false;     // la manette tactile est affichée (entrée "Manette tactile")
 };
 
 // Une ligne de l'écran "Commandes" : une action de la console émulée.

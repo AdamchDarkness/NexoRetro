@@ -248,6 +248,102 @@ bool toggle(const char* id, bool* value, bool disabled)
     return clicked && !disabled;
 }
 
+namespace {
+const ImU32 kStarGold = IM_COL32(0xF2, 0xB1, 0x2C, 255);
+
+// Une étoile à 5 branches, en éventail de triangles depuis son centre (la
+// forme n'est pas convexe, mais chaque pointe l'est).
+void star(ImDrawList* dl, ImVec2 center, float radius, ImU32 fill)
+{
+    ImVec2 points[10];
+    for (int i = 0; i < 10; ++i) {
+        const float r = i % 2 == 0 ? radius : radius * 0.45f;
+        const float a = -IM_PI / 2 + i * IM_PI / 5;
+        points[i] = ImVec2(center.x + std::cos(a) * r, center.y + std::sin(a) * r);
+    }
+    for (int i = 0; i < 10; ++i)
+        dl->AddTriangleFilled(center, points[i], points[(i + 1) % 10], fill);
+}
+} // namespace
+
+float padGlyph(ImDrawList* dl, ImVec2 pos, PadStyle style, PadFace face, float height, bool pressed)
+{
+    const float r = height / 2;
+    const ImVec2 c(pos.x + r, pos.y + r);
+    const int i = static_cast<int>(face);
+    const int alpha = pressed ? 255 : 70;
+    if (style == PadStyle::PlayStation) {
+        // Fond sombre et symbole de couleur : croix, rond, carré, triangle.
+        static const ImU32 colors[] = {IM_COL32(0x7D, 0xA7, 0xE8, 255), IM_COL32(0xE5, 0x48, 0x4D, 255),
+                                       IM_COL32(0xD4, 0x8A, 0xC2, 255), IM_COL32(0x3B, 0xB8, 0x9F, 255)};
+        dl->AddCircleFilled(c, r, theme::withAlpha(IM_COL32(0x22, 0x24, 0x2C, 255), alpha));
+        const ImU32 col = theme::withAlpha(colors[i], alpha);
+        const float s = r * 0.46f;
+        const float t = std::max(1.5f, r * 0.16f);
+        switch (face) {
+        case PadFace::South:
+            dl->AddLine(ImVec2(c.x - s, c.y - s), ImVec2(c.x + s, c.y + s), col, t);
+            dl->AddLine(ImVec2(c.x - s, c.y + s), ImVec2(c.x + s, c.y - s), col, t);
+            break;
+        case PadFace::East: dl->AddCircle(c, s * 1.05f, col, 0, t); break;
+        case PadFace::West: dl->AddRect(ImVec2(c.x - s * 0.9f, c.y - s * 0.9f), ImVec2(c.x + s * 0.9f, c.y + s * 0.9f), col, 0, 0, t); break;
+        case PadFace::North:
+            dl->AddTriangle(ImVec2(c.x, c.y - s * 1.05f), ImVec2(c.x + s * 1.05f, c.y + s * 0.75f), ImVec2(c.x - s * 1.05f, c.y + s * 0.75f),
+                            col, t);
+            break;
+        }
+        return height;
+    }
+    ImU32 fill = IM_COL32(0x5A, 0x5E, 0x6A, 255); // Nintendo : boutons gris
+    if (style == PadStyle::Xbox) {
+        static const ImU32 colors[] = {IM_COL32(0x3B, 0xA5, 0x5D, 255), IM_COL32(0xE5, 0x48, 0x4D, 255),
+                                       IM_COL32(0x2F, 0x7B, 0xF5, 255), IM_COL32(0xF5, 0xB8, 0x00, 255)};
+        fill = colors[i];
+    }
+    dl->AddCircleFilled(c, r, theme::withAlpha(fill, alpha));
+    const char* label = padFaceName(style, face);
+    const float size = height / theme::scale() * 0.48f;
+    const ImVec2 ts = draw::measure(Weight::ExtraBold, size, label);
+    draw::text(dl, ImVec2(c.x - ts.x / 2, c.y - ts.y / 2), Weight::ExtraBold, size, theme::withAlpha(IM_COL32_WHITE, alpha), label);
+    return height;
+}
+
+void drawStars(ImDrawList* dl, ImVec2 topLeft, float size, int value)
+{
+    const float s = px(size);
+    for (int i = 0; i < 5; ++i)
+        star(dl, ImVec2(topLeft.x + s * (i + 0.5f), topLeft.y + s / 2), s * 0.46f, i < value ? kStarGold : theme::Track);
+}
+
+bool starRating(const char* id, int* value, float size)
+{
+    ImGui::PushID(id);
+    const float s = px(size);
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    bool changed = false;
+    int hovered = 0;
+    for (int i = 0; i < 5; ++i) {
+        ImGui::SetCursorScreenPos(ImVec2(origin.x + s * i, origin.y));
+        ImGui::PushID(i);
+        if (ImGui::InvisibleButton("##star", ImVec2(s, s), ImGuiButtonFlags_EnableNav)) {
+            *value = *value == i + 1 ? 0 : i + 1;
+            changed = true;
+        }
+        if (ImGui::IsItemHovered() || ImGui::IsItemFocused())
+            hovered = i + 1;
+        ImGui::PopID();
+    }
+    const int shown = hovered > 0 ? hovered : *value;
+    for (int i = 0; i < 5; ++i)
+        star(dl, ImVec2(origin.x + s * (i + 0.5f), origin.y + s / 2), s * 0.44f,
+             i < shown ? (hovered > 0 && i >= *value ? theme::withAlpha(kStarGold, 150) : kStarGold) : theme::Track);
+    ImGui::SetCursorScreenPos(origin);
+    ImGui::Dummy(ImVec2(s * 5, s));
+    ImGui::PopID();
+    return changed;
+}
+
 bool segmented(const char* id, std::span<const char* const> labels, int* current, bool disabled)
 {
     ImGui::PushID(id);

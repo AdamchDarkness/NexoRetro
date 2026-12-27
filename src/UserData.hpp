@@ -19,6 +19,41 @@ struct GameRecord {
     std::string cover;         // image choisie à la main (UTF-8), vide = générée
     std::string title;         // nom choisi à la main, vide = nom tiré du fichier
     std::string controller;    // manette émulée choisie (Wii : "WiiMote + Nunchuk"...), vide = celle par défaut
+    // Mon suivi : où j'en suis (voir GameStatus), ma note sur 5 (0 = pas
+    // notée) et un mot pour moi (« code de la porte : 4521 »).
+    int status = 0;
+    int rating = 0;
+    std::string note;
+};
+
+// Où j'en suis avec un jeu. Les valeurs sont écrites dans userdata.txt :
+// ne pas les renuméroter.
+enum GameProgress { ProgressNone = 0, ProgressToPlay, ProgressPlaying, ProgressFinished, ProgressCompleted, ProgressDropped,
+                    ProgressCount };
+const char* progressLabel(int status); // « À jouer », « En cours »...
+
+// Une partie jouée : de quand à quand. Sert aux récapitulatifs du mois et
+// de l'année (temps de jeu par jour, jeux les plus joués...).
+struct PlaySession {
+    std::string game;      // UserData::keyOf du jeu
+    long long start = 0;   // secondes depuis 1970
+    long long seconds = 0; // durée
+};
+
+// Une collection intelligente : les jeux qui suivent ses règles, calculés
+// à chaque affichage (une règle vide ou à 0 ne filtre rien).
+struct SmartCollection {
+    std::string name;
+    std::string system;   // id de console ("snes"), vide = toutes
+    std::string genre;    // genre trouvé en ligne, vide = tous
+    int status = -1;      // GameProgress, -1 = tous
+    int minRating = 0;    // note d'au moins
+    int played = 0;       // 0 tous, 1 jamais lancé, 2 joué ces N jours, 3 pas joué depuis N jours
+    int days = 30;
+    int decade = 0;       // 1990 = années 90
+    int minPlayers = 0;   // au moins N joueurs
+    bool favorite = false;
+    int minHours = 0;     // au moins N heures de jeu
 };
 
 class UserData {
@@ -57,6 +92,14 @@ public:
     // (leurs jeux sont dans roms/) ; les dossiers réseau restent.
     void exportTo(const std::filesystem::path& file, const std::map<std::string, std::string>& moved) const;
 
+    // Historique des parties (récapitulatifs). Les parties de moins d'une
+    // minute ne sont pas gardées.
+    void addSession(const std::filesystem::path& game, long long start, long long seconds);
+    const std::vector<PlaySession>& sessions() const { return m_sessions; }
+
+    std::vector<SmartCollection>& collections() { return m_collections; }
+    const std::vector<SmartCollection>& collections() const { return m_collections; }
+
 private:
     std::filesystem::path m_file;
     std::filesystem::path m_base; // le dossier des données (chemins relatifs)
@@ -64,4 +107,6 @@ private:
     std::vector<std::filesystem::path> m_folders;
     std::map<std::string, std::string> m_manual;
     std::set<std::string> m_hidden;
+    std::vector<PlaySession> m_sessions;
+    std::vector<SmartCollection> m_collections;
 };

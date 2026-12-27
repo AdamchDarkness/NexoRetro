@@ -103,6 +103,17 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(miniupnpc)
 
+# --- QR Code generator (Nayuki, licence MIT) : le code d'invitation en QR ----
+# Un téléphone le scanne pour rejoindre le salon sans rien taper.
+FetchContent_Declare(
+    qrcodegen
+    URL https://github.com/nayuki/QR-Code-generator/archive/refs/tags/v1.8.0.tar.gz
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+)
+FetchContent_MakeAvailable(qrcodegen) # (pas de CMakeLists.txt : simple téléchargement)
+add_library(qrcodegen STATIC ${qrcodegen_SOURCE_DIR}/cpp/qrcodegen.cpp)
+target_include_directories(qrcodegen PUBLIC ${qrcodegen_SOURCE_DIR}/cpp)
+
 # --- Opus : la compression de la voix (chat vocal) --------------------------
 # Le codec libre de référence pour la voix sur Internet (Discord, WebRTC) :
 # 20 ms de voix tiennent dans environ 60 octets.
@@ -222,6 +233,7 @@ set(NEXO_SOURCES
     src/ui/FriendsScreen.cpp
     src/ui/SettingsScreen.cpp
     src/ui/SpeedrunScreen.cpp
+    src/ui/RecapScreen.cpp
     src/ui/WelcomeScreen.cpp
     src/ui/PauseMenu.cpp
     src/ui/BigPictureScreen.cpp
@@ -252,7 +264,7 @@ else()
     set_target_properties(emulateur PROPERTIES OUTPUT_NAME NexoRetro WIN32_EXECUTABLE TRUE)
 endif()
 target_include_directories(emulateur PRIVATE third_party/libretro third_party/stb)
-target_link_libraries(emulateur PRIVATE ${NEXO_SDL} nexo_gl imgui miniupnpc::miniupnpc Vulkan::Headers opus rcheevos)
+target_link_libraries(emulateur PRIVATE ${NEXO_SDL} nexo_gl imgui miniupnpc::miniupnpc Vulkan::Headers opus rcheevos qrcodegen)
 if(WIN32)
     # ws2_32 : les sockets de Windows ; iphlpapi : la liste des cartes réseau ;
     # winhttp : les téléchargements HTTPS (scraping) ; bcrypt : l'empreinte

@@ -127,6 +127,8 @@ PauseAction PauseMenu::draw(const std::string& gameTitle, const std::string& sys
     item("Commandes de la console", "", PauseAction::Controls, draw::Icon::Gamepad);
     if (online.achievements)
         item("Succès", "", PauseAction::Achievements, draw::Icon::Check);
+    if (online.touchPad)
+        item("Manette tactile", "", PauseAction::TouchLayout, draw::Icon::Gamepad);
 #ifndef __ANDROID__
     item("Plein écran", key("F11"), PauseAction::Fullscreen, draw::Icon::Tv);
 #endif

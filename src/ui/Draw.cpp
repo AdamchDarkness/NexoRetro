@@ -358,6 +358,29 @@ void icon(ImDrawList* dl, Icon which, ImVec2 topLeft, float size, ImU32 color)
             dl->AddLine(g(21, 9), g(15.5f, 15), color, t);
         }
         break;
+    case Icon::Chart:
+        // Trois barres de hauteurs différentes, posées sur une ligne.
+        dl->AddLine(g(3, 20), g(21, 20), color, t);
+        dl->AddRectFilled(g(5, 12), g(8.5f, 20), color, 1.0f * g.unit);
+        dl->AddRectFilled(g(10.5f, 5), g(14, 20), color, 1.0f * g.unit);
+        dl->AddRectFilled(g(16, 9), g(19.5f, 20), color, 1.0f * g.unit);
+        break;
+    case Icon::Star: {
+        ImVec2 p[10];
+        for (int i = 0; i < 10; ++i) {
+            const float r = i % 2 == 0 ? 9.0f : 4.0f;
+            const float a = -3.14159265f / 2 + i * 3.14159265f / 5;
+            p[i] = g(12 + std::cos(a) * r, 12.5f + std::sin(a) * r);
+        }
+        dl->AddPolyline(p, 10, color, ImDrawFlags_Closed, t);
+        break;
+    }
+    case Icon::Wifi:
+        // Trois arcs et un point : le réseau.
+        for (float r : {4.0f, 8.0f, 12.0f})
+            dl->PathArcTo(g(12, 19), r * g.unit, -3.14159265f * 0.78f, -3.14159265f * 0.22f), dl->PathStroke(color, 0, t);
+        dl->AddCircleFilled(g(12, 19), 1.6f * g.unit, color);
+        break;
     case Icon::Grid:
         for (float y : {4.0f, 13.5f})
             for (float x : {4.0f, 13.5f})

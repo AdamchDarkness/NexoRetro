@@ -11,6 +11,8 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
+#include <ctime>
 #include <set>
 #include <sstream>
 
@@ -67,11 +69,59 @@ float stableWidth()
     return ImGui::GetWindowWidth() - ImGui::GetStyle().ScrollbarSize - px(12.0f);
 }
 
+// "Action, Platform" -> {"Action", "Platform"}
+std::vector<std::string> genresOf(const std::string& genre);
+
+// Un jeu suit-il les règles de cette collection intelligente ?
+bool inCollection(const UiContext& ctx, const Game& g, const SmartCollection& c)
+{
+    const GameRecord* r = ctx.userData.find(g.path);
+    if (!c.system.empty() && c.system != g.system->id)
+        return false;
+    if (c.favorite && !(r && r->favorite))
+        return false;
+    if (c.status >= 0 && (r ? r->status : 0) != c.status)
+        return false;
+    if (c.minRating > 0 && (!r || r->rating < c.minRating))
+        return false;
+    if (c.minHours > 0 && (!r || r->playSeconds < c.minHours * 3600LL))
+        return false;
+    const long long last = r ? r->lastPlayed : 0;
+    const long long now = static_cast<long long>(std::time(nullptr));
+    const long long window = static_cast<long long>(c.days) * 86400;
+    if (c.played == 1 && last > 0)
+        return false;
+    if (c.played == 2 && (last == 0 || now - last > window))
+        return false;
+    if (c.played == 3 && (last == 0 || now - last <= window))
+        return false;
+    if (!c.genre.empty() || c.decade > 0 || c.minPlayers > 0) {
+        const scrape::GameInfo* info = ctx.scraper.find(g.path);
+        if (!info)
+            return false;
+        if (!c.genre.empty()) {
+            const std::vector<std::string> list = genresOf(info->genre);
+            if (std::find(list.begin(), list.end(), c.genre) == list.end())
+                return false;
+        }
+        if (c.decade > 0 && info->year / 10 * 10 != c.decade)
+            return false;
+        if (c.minPlayers > 0 && info->players < c.minPlayers)
+            return false;
+    }
+    return true;
+}
+
 bool inCategory(const UiContext& ctx, const Game& g, const std::string& id)
 {
     const GameRecord* r = ctx.userData.find(g.path);
     if (id == "all")
         return true;
+    if (id.rfind("smart:", 0) == 0) {
+        const size_t n = static_cast<size_t>(std::atoi(id.c_str() + 6));
+        const auto& list = ctx.userData.collections();
+        return n < list.size() && inCollection(ctx, g, list[n]);
+    }
     if (id == "fav")
         return r && r->favorite;
     if (id == "recent")
@@ -297,6 +347,10 @@ void LibraryScreen::draw(UiContext& ctx)
         m_filter = ctx.nav.librarySystem;
         ctx.nav.librarySystem.clear();
     }
+    if (ctx.nav.openCollection) {
+        ctx.nav.openCollection = false;
+        editCollection(ctx, -1);
+    }
 
     const float width = ImGui::GetContentRegionAvail().x;
     const auto& all = ctx.library.games();
@@ -305,6 +359,12 @@ void LibraryScreen::draw(UiContext& ctx)
     std::vector<Category> categories = {{"all", "Tous", theme::Ink},
                                         {"fav", "Favoris", theme::Favorite},
                                         {"recent", "Récents", theme::Accent}};
+    // Mes collections intelligentes, juste après.
+    for (size_t i = 0; i < ctx.userData.collections().size(); ++i)
+        categories.push_back({"smart:" + std::to_string(i), ctx.userData.collections()[i].name, IM_COL32(0x8B, 0x5C, 0xF6, 255)});
+    // (Une collection supprimée : on revient à « Tous ».)
+    if (m_filter.rfind("smart:", 0) == 0 && static_cast<size_t>(std::atoi(m_filter.c_str() + 6)) >= ctx.userData.collections().size())
+        m_filter = "all";
     for (const System& s : Library::systems())
         if (ctx.library.countFor(s) > 0)
             categories.push_back({s.id, s.name, theme::rgb(s.color)});
@@ -382,6 +442,10 @@ void LibraryScreen::draw(UiContext& ctx)
         });
     else if (m_sort == 3)
         std::stable_sort(games.begin(), games.end(), [&](const Game* a, const Game* b) { return year(a) < year(b); });
+    else if (m_sort == 4)
+        std::stable_sort(games.begin(), games.end(), [&](const Game* a, const Game* b) {
+            return (record(a) ? record(a)->rating : 0) > (record(b) ? record(b)->rating : 0);
+        });
 
     // --- En-tête : titre et nombre de jeux à gauche ; à droite, seulement la
     // recherche, le bouton « Filtres » et le choix de la vue.
@@ -445,7 +509,16 @@ void LibraryScreen::draw(UiContext& ctx)
             ImGui::PushID(c.id.c_str());
             if (chip("##chip", c.label.c_str(), count.c_str(), c.dot, m_filter == c.id) && !dragged)
                 m_filter = c.id;
+            // Clic droit sur une collection : la modifier.
+            else if (ImGui::IsItemClicked(ImGuiMouseButton_Right) && c.id.rfind("smart:", 0) == 0)
+                editCollection(ctx, std::atoi(c.id.c_str() + 6));
             ImGui::PopID();
+            // Juste après mes collections : en créer une autre.
+            if (i == 2 + ctx.userData.collections().size()) {
+                ImGui::SameLine(0.0f, px(8.0f));
+                if (chip("##newCollection", "+ Collection", nullptr, IM_COL32(0x8B, 0x5C, 0xF6, 255), false) && !dragged)
+                    editCollection(ctx, -1);
+            }
         }
         // Glisser (bouton gauche enfoncé, parti de la ligne des puces) : elle suit la souris.
         const ImVec2 rowMin = ImGui::GetWindowPos();
@@ -471,6 +544,17 @@ void LibraryScreen::draw(UiContext& ctx)
                                         theme::Ground);
         ImGui::EndChild();
     }
+
+    // Une collection choisie : ses règles, et de quoi la modifier.
+    if (m_filter.rfind("smart:", 0) == 0) {
+        space(2.0f);
+        const int index = std::atoi(m_filter.c_str() + 6);
+        ImGui::PushID("collectionLinks");
+        if (link("Modifier cette collection", 13.0f))
+            editCollection(ctx, index);
+        ImGui::PopID();
+    }
+    drawCollectionEditor(ctx, genres);
 
     // --- Les filtres actifs, en pastilles supprimables (rien s'il n'y en a pas).
     if (activeFilters > 0) {
@@ -631,6 +715,21 @@ void LibraryScreen::drawDetail(UiContext& ctx, const Game& game, float width, fl
     if (link("Voir la fiche complète", 13.0f))
         ctx.nav.openGame(game);
     y += px(30.0f);
+    // Mon suivi : le statut et la note, s'il y en a.
+    if (record && (record->status > 0 || record->rating > 0)) {
+        float x = o.x + pad;
+        if (record->status > 0) {
+            const char* label = progressLabel(record->status);
+            pillAt(dl, ImVec2(x, y), label,
+                   record->status == ProgressCompleted || record->status == ProgressFinished ? Tone::Success
+                   : record->status == ProgressPlaying                                       ? Tone::Accent
+                                                                                             : Tone::Neutral);
+            x += pillSize(label).x + px(10.0f);
+        }
+        if (record->rating > 0)
+            drawStars(dl, ImVec2(x, y + px(2.0f)), 18.0f, record->rating);
+        y += px(32.0f);
+    }
 
     // Les chiffres, sur deux lignes de deux cases.
     const std::filesystem::path autoState = autoStateFile(ctx, game);
@@ -800,7 +899,7 @@ void LibraryScreen::drawFiltersPopup(const std::set<std::string>& genres, const 
             control();
             space(2.0f);
         };
-        static const char* const sorts[] = {"Titre (A → Z)", "Dernière partie", "Temps de jeu", "Année de sortie"};
+        static const char* const sorts[] = {"Titre (A → Z)", "Dernière partie", "Temps de jeu", "Année de sortie", "Ma note"};
         row("Trier par", [&] { combo("##sort", sorts, &m_sort, comboW); });
         row("Genre", [&] { filterCombo("##genre", "Tous les genres", genres, m_genre, comboW); });
         row("Année", [&] {
@@ -1097,6 +1196,186 @@ void LibraryScreen::drawCarousel(UiContext& ctx, const std::vector<const Game*>&
     // Entrée (ou A à la manette) : jouer au jeu choisi.
     if (!typing && hasCore && (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown)))
         ctx.play(selected, {});
+}
+
+void LibraryScreen::editCollection(UiContext& ctx, int index)
+{
+    m_editCollection = index;
+    m_draft = index >= 0 && index < static_cast<int>(ctx.userData.collections().size()) ? ctx.userData.collections()[index]
+                                                                                        : SmartCollection{};
+    if (index < 0)
+        m_draft.name.clear();
+    std::snprintf(m_collectionName, sizeof(m_collectionName), "%s", m_draft.name.c_str());
+    m_openCollection = true;
+}
+
+void LibraryScreen::drawCollectionEditor(UiContext& ctx, const std::set<std::string>& genres)
+{
+    if (m_openCollection) {
+        ImGui::OpenPopup("##collection");
+        m_openCollection = false;
+    }
+    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(px(640.0f), 0.0f));
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, theme::Surface);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, px(26.0f, 26.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, px(22.0f));
+    if (ImGui::BeginPopupModal("##collection", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize)) {
+        SmartCollection& c = m_draft;
+        text(m_editCollection >= 0 ? "Modifier la collection" : "Nouvelle collection intelligente", 20.0f, Weight::ExtraBold);
+        textWrapped("Les jeux qui suivent ces règles y apparaissent tout seuls, et la liste se met à jour quand vous jouez.",
+                    13.0f, Weight::Medium, theme::Muted, px(580.0f));
+        space(8.0f);
+        // Des modèles pour démarrer vite (nouvelle collection seulement).
+        if (m_editCollection < 0) {
+            struct Template {
+                const char* name;
+                void (*apply)(SmartCollection&);
+            };
+            static const Template templates[] = {
+                {"À finir", [](SmartCollection& t) { t.status = ProgressPlaying; }},
+                {"Jamais lancés", [](SmartCollection& t) { t.played = 1; }},
+                {"Coups de cœur", [](SmartCollection& t) { t.minRating = 4; }},
+                {"Oubliés depuis 3 mois", [](SmartCollection& t) {
+                     t.played = 3;
+                     t.days = 90;
+                 }},
+                {"Pour jouer à plusieurs", [](SmartCollection& t) { t.minPlayers = 2; }},
+            };
+            int i = 0;
+            for (const Template& t : templates) {
+                if (i++ > 0)
+                    sameLine(8.0f);
+                if (ImGui::GetCursorPosX() > px(470.0f))
+                    ImGui::NewLine();
+                if (button(t.name, {.style = ButtonStyle::Soft, .height = 32.0f, .fontSize = 12.0f})) {
+                    c = SmartCollection{};
+                    t.apply(c);
+                    std::snprintf(m_collectionName, sizeof(m_collectionName), "%s", std::string(lang::tr(t.name)).c_str());
+                }
+            }
+            space(10.0f);
+        }
+        // Les règles, sur deux colonnes : le nom au-dessus de chaque choix.
+        const float gap = px(20.0f);
+        const float fieldW = (ImGui::GetContentRegionAvail().x - gap) / 2;
+        const float x0 = ImGui::GetCursorPosX();
+        int column = 0;
+        float rowY = ImGui::GetCursorPosY();
+        auto row = [&](const char* label, auto&& control) {
+            ImGui::SetCursorPos(ImVec2(x0 + column * (fieldW + gap), rowY));
+            text(label, 12.0f, Weight::Bold, theme::Muted);
+            ImGui::SetCursorPosX(x0 + column * (fieldW + gap));
+            control();
+            if (++column == 2) {
+                column = 0;
+                rowY += px(72.0f);
+            }
+        };
+        auto endRows = [&] {
+            if (column == 1)
+                rowY += px(72.0f);
+            column = 0;
+            ImGui::SetCursorPos(ImVec2(x0, rowY));
+        };
+        row("Nom", [&] { textField("##name", m_collectionName, sizeof(m_collectionName), "Ma collection", fieldW / theme::scale()); });
+        row("Console", [&] {
+            std::vector<const char*> names = {"Toutes les consoles"};
+            std::vector<std::string> ids = {""};
+            int current = 0;
+            for (const System& s : Library::systems()) {
+                if (ctx.library.countFor(s) == 0 && c.system != s.id)
+                    continue;
+                if (c.system == s.id)
+                    current = static_cast<int>(names.size());
+                names.push_back(s.name);
+                ids.push_back(s.id);
+            }
+            if (combo("##system", names, &current, fieldW))
+                c.system = ids[current];
+        });
+        row("Statut", [&] {
+            static const char* const names[] = {"Tous", "Pas de statut", "À jouer", "En cours", "Fini", "Terminé à 100 %", "Abandonné"};
+            int current = c.status + 1;
+            if (combo("##status", names, &current, fieldW))
+                c.status = current - 1;
+        });
+        row("Ma note", [&] {
+            static const char* const names[] = {"Toutes", "1 étoile et +", "2 étoiles et +", "3 étoiles et +", "4 étoiles et +", "5 étoiles"};
+            combo("##rating", names, &c.minRating, fieldW);
+        });
+        row("Activité", [&] {
+            static const char* const names[] = {"Peu importe", "Jamais lancé", "Joué récemment", "Pas joué depuis un moment"};
+            combo("##played", names, &c.played, fieldW);
+        });
+        row(c.played == 2 ? "Ces derniers jours" : c.played == 3 ? "Depuis au moins (jours)" : "Nombre de jours", [&] {
+            ImGui::BeginDisabled(c.played < 2);
+            slider("##days", &c.days, 1, 365, (fieldW - px(56.0f)) / theme::scale(), " j");
+            ImGui::EndDisabled();
+        });
+        row("Genre", [&] { filterCombo("##genre", "Tous les genres", genres, c.genre, fieldW); });
+        row("Années", [&] {
+            static const char* const names[] = {"Toutes", "Années 70", "Années 80", "Années 90", "Années 2000", "Années 2010", "Années 2020"};
+            static const int values[] = {0, 1970, 1980, 1990, 2000, 2010, 2020};
+            int current = 0;
+            for (int i = 0; i < 7; ++i)
+                if (values[i] == c.decade)
+                    current = i;
+            if (combo("##decade", names, &current, fieldW))
+                c.decade = values[current];
+        });
+        row("Joueurs", [&] {
+            static const char* const names[] = {"Peu importe", "1 et +", "2 et +", "3 et +", "4 et +"};
+            combo("##players", names, &c.minPlayers, fieldW);
+        });
+        row("Temps de jeu (heures, au moins)", [&] { slider("##hours", &c.minHours, 0, 100, (fieldW - px(56.0f)) / theme::scale(), " h"); });
+        endRows();
+        toggle("##fav", &c.favorite);
+        ImGui::SameLine(0.0f, px(10.0f));
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + px(3.0f));
+        text("Favoris seulement", 13.0f, Weight::Bold, theme::Ink);
+        // Combien de jeux, avec ces règles.
+        int count = 0;
+        for (const Game& g : ctx.library.games())
+            count += inCollection(ctx, g, c) ? 1 : 0;
+        space(6.0f);
+        text(std::to_string(count) + (count > 1 ? " jeux correspondent" : " jeu correspond"), 13.0f, Weight::Bold, theme::Accent);
+        space(10.0f);
+
+        const bool named = m_collectionName[0] != '\0';
+        if (button(m_editCollection >= 0 ? "Enregistrer##saveCollection" : "Créer la collection##saveCollection",
+                   {.style = ButtonStyle::Primary, .height = 42.0f, .disabled = !named})) {
+            c.name = m_collectionName;
+            auto& list = ctx.userData.collections();
+            if (m_editCollection >= 0 && m_editCollection < static_cast<int>(list.size())) {
+                list[m_editCollection] = c;
+            } else {
+                list.push_back(c);
+                m_filter = "smart:" + std::to_string(list.size() - 1);
+            }
+            ctx.userData.save();
+            ImGui::CloseCurrentPopup();
+        }
+        sameLine();
+        if (button("Annuler##cancelCollection", {.style = ButtonStyle::Ghost, .height = 42.0f}) ||
+            ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+            ImGui::CloseCurrentPopup();
+        if (m_editCollection >= 0) {
+            sameLine();
+            if (button("Supprimer##deleteCollection", {.style = ButtonStyle::Danger, .icon = draw::Icon::Trash, .height = 42.0f})) {
+                auto& list = ctx.userData.collections();
+                if (m_editCollection < static_cast<int>(list.size()))
+                    list.erase(list.begin() + m_editCollection);
+                m_filter = "all";
+                ctx.userData.save();
+                ImGui::CloseCurrentPopup();
+            }
+        }
+        ImGui::EndPopup();
+    }
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor();
 }
 
 } // namespace ui

@@ -38,6 +38,8 @@ std::filesystem::path privateDir();
 std::filesystem::path dataDir();
 // Version TV (télécommande, Big Picture) ou tablette/téléphone (écran tactile) ?
 bool isTv();
+// Le dernier lien nexoretro:// reçu (QR code d'un salon), vide sinon.
+std::string takeLink();
 // L'accès à tous les fichiers (pour lire les jeux rangés n'importe où).
 bool hasAllFilesAccess();
 void requestAllFilesAccess();

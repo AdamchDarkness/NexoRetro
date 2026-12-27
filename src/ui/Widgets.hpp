@@ -10,6 +10,8 @@
 #include "Draw.hpp"
 #include "Theme.hpp"
 
+#include "../PadStyle.hpp"
+
 #include <imgui.h>
 
 #include <span>
@@ -54,6 +56,15 @@ bool slider(const char* id, int* value, int minValue, int maxValue, float width,
 bool toggle(const char* id, bool* value, bool disabled = false);
 // Choix exclusif entre quelques options côte à côte.
 bool segmented(const char* id, std::span<const char* const> labels, int* current, bool disabled = false);
+// Un bouton de face de manette, dessiné comme sur la vraie manette : rond
+// de couleur avec sa lettre (Xbox), symbole (PlayStation) ou lettre grise
+// (Nintendo). Renvoie la largeur occupée. pressed : allumé (écran de test).
+float padGlyph(ImDrawList* dl, ImVec2 pos, PadStyle style, PadFace face, float height, bool pressed = true);
+// Note en étoiles (0 à 5) : cliquer une étoile la choisit, recliquer la
+// même l'enlève. size : taille d'une étoile en pixels de design.
+bool starRating(const char* id, int* value, float size = 26.0f);
+// Les étoiles seules, pour afficher une note (sans clic).
+void drawStars(ImDrawList* dl, ImVec2 topLeft, float size, int value);
 // Liste déroulante en forme de pilule.
 bool combo(const char* id, std::span<const char* const> items, int* current, float width);
 

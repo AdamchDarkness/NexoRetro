@@ -3,14 +3,17 @@
 // Pas de serveur : l'émulateur de l'hôte EST le salon. Un code d'invitation
 // permet aux amis de le joindre (voir src/net/Session.hpp).
 
+#include "../Lang.hpp"
 #include "../Utf8.hpp"
 #include "../net/LinkPlay.hpp"
 #include "Screens.hpp"
 #include "Widgets.hpp"
 
 #include <SDL3/SDL.h>
+#include <qrcodegen.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cctype>
 #include <cstdio>
 
@@ -42,6 +45,43 @@ void codeBox(const char* id, const std::string& code, float width)
     ImGui::PopID();
 }
 
+// Le code d'invitation en QR code : "nexoretro://join?code=EMU-...". Un
+// téléphone Android avec Nexo Retro le scanne et rejoint le salon tout seul.
+void qrBox(const std::string& code, float size)
+{
+    // (Calculé une fois par code, pas à chaque image.)
+    static std::string cachedFor;
+    static std::vector<bool> modules;
+    static int count = 0;
+    if (cachedFor != code) {
+        cachedFor = code;
+        const qrcodegen::QrCode qr =
+            qrcodegen::QrCode::encodeText(("nexoretro://join?code=" + code).c_str(), qrcodegen::QrCode::Ecc::MEDIUM);
+        count = qr.getSize();
+        modules.assign(static_cast<size_t>(count * count), false);
+        for (int y = 0; y < count; ++y)
+            for (int x = 0; x < count; ++x)
+                modules[static_cast<size_t>(y * count + x)] = qr.getModule(x, y);
+    }
+    if (count == 0)
+        return;
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    // Fond blanc (même en thème sombre : les lecteurs veulent du noir sur blanc),
+    // avec la "marge de silence" de 4 modules que demande la norme.
+    draw::rect(dl, p, ImVec2(p.x + size, p.y + size), IM_COL32_WHITE, px(14.0f), theme::Hairline);
+    const float cell = size / static_cast<float>(count + 8);
+    for (int y = 0; y < count; ++y)
+        for (int x = 0; x < count; ++x)
+            if (modules[static_cast<size_t>(y * count + x)]) {
+                const float x0 = std::floor(p.x + (x + 4) * cell);
+                const float y0 = std::floor(p.y + (y + 4) * cell);
+                dl->AddRectFilled(ImVec2(x0, y0), ImVec2(std::floor(p.x + (x + 5) * cell), std::floor(p.y + (y + 5) * cell)),
+                                  IM_COL32(0x11, 0x11, 0x14, 255));
+            }
+    ImGui::Dummy(ImVec2(size, size));
+}
+
 // Les lignes techniques ("Adresse publique : ...") en petit et en gris.
 void details(const net::Session& session, float width)
 {
@@ -55,6 +95,8 @@ Tone toneOf(GameStatus s)
     case GameStatus::Ready: return Tone::Success;
     case GameStatus::Missing: return Tone::Danger;
     case GameStatus::Different: return Tone::Warning;
+    case GameStatus::CoreMissing: return Tone::Danger;
+    case GameStatus::CoreDiffers: return Tone::Warning;
     case GameStatus::Checking: return Tone::Accent;
     case GameStatus::Unknown: return Tone::Neutral;
     }
@@ -152,6 +194,45 @@ void FriendsScreen::drawStart(UiContext& ctx, float inner)
             session.hostViaRelay(m_salonName, m_hostPassword, m_relayCode);
         else
             session.host(m_salonName, m_hostPassword);
+    }
+    // Les salons ouverts sur le même réseau (même box, ce PC) : un clic suffit.
+    space(16.0f);
+    overline("SUR VOTRE RÉSEAU");
+    if (m_lan.salons().empty()) {
+        textWrapped("Aucun salon ouvert sur votre réseau pour l'instant. Ceux de la même box apparaissent ici tout seuls.",
+                    12.0f, Weight::Medium, theme::Muted, inner);
+    }
+    for (const net::LanSalon& salon : m_lan.salons()) {
+        ImGui::PushID(salon.code.c_str());
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        const float h = px(58.0f);
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        draw::rect(dl, p, ImVec2(p.x + inner, p.y + h), theme::SurfaceAlt, px(14.0f), theme::Hairline);
+        const float bw = px(110.0f);
+        draw::textEllipsis(dl, ImVec2(p.x + px(14.0f), p.y + px(10.0f)), Weight::Bold, 14.0f, theme::Ink, salon.name,
+                           inner - bw - px(30.0f));
+        std::string info = salon.host + " · " + std::to_string(salon.players) + " " +
+                           std::string(lang::tr(salon.players > 1 ? "joueurs" : "joueur"));
+        if (!salon.game.empty())
+            info += " · " + salon.game;
+        if (salon.password)
+            info += " · " + std::string(lang::tr("mot de passe"));
+        draw::textEllipsis(dl, ImVec2(p.x + px(14.0f), p.y + px(31.0f)), Weight::Medium, 12.0f, theme::Muted, info,
+                           inner - bw - px(30.0f));
+        ImGui::SetCursorScreenPos(ImVec2(p.x + inner - bw - px(10.0f), p.y + px(11.0f)));
+        if (button("Rejoindre", {.style = ButtonStyle::Primary, .height = 36.0f, .width = 110.0f, .fontSize = 13.0f})) {
+            std::snprintf(m_code, sizeof(m_code), "%s", salon.code.c_str());
+            if (!salon.password || m_joinPassword[0] != '\0') {
+                session.setNickname(ctx.settings.nickname);
+                ctx.online.chat.clear();
+                session.join(m_code, m_joinPassword);
+            } else {
+                ctx.notify("Ce salon a un mot de passe : tapez-le ci-dessous, puis Rejoindre");
+            }
+        }
+        ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + h + px(8.0f)));
+        ImGui::Dummy(ImVec2(inner, 0.0f));
+        ImGui::PopID();
     }
     space(16.0f);
     overline("REJOINDRE UN AMI");
@@ -341,6 +422,20 @@ void FriendsScreen::drawSalon(UiContext& ctx, float width, float height)
             space(2.0f);
             codeBox("full", session.fullInviteCode(), inner);
         }
+        if (link(m_showQr ? "Masquer le QR code" : "Afficher le QR code (pour un téléphone)", 12.0f))
+            m_showQr = !m_showQr;
+        if (m_showQr) {
+            space(4.0f);
+            const float qr = std::min(inner, px(200.0f));
+            const ImVec2 at = ImGui::GetCursorPos();
+            qrBox(session.inviteCode(), qr);
+            const ImVec2 after = ImGui::GetCursorPos();
+            ImGui::SetCursorPos(ImVec2(at.x + qr + px(16.0f), at.y + px(8.0f)));
+            textWrapped("Scannez-le avec l'appareil photo d'un téléphone Android où Nexo Retro est installé : il rejoint le "
+                        "salon tout seul.",
+                        12.0f, Weight::Medium, theme::Muted, inner - qr - px(16.0f));
+            ImGui::SetCursorPos(after);
+        }
         space(6.0f);
         drawMembers(ctx, inner);
         space(8.0f);
@@ -441,6 +536,12 @@ void FriendsScreen::drawGame(UiContext& ctx, float width, float height)
                             ? "Ce jeu n'est pas dans votre bibliothèque. Ajoutez votre copie, de la même version que l'hôte."
                             : "Vous avez ce jeu, mais pas le même fichier (autre région ou version). Il faut exactement le même.",
                         12.0f, Weight::Medium, theme::Muted, textW);
+        else if (mine == GameStatus::CoreMissing || mine == GameStatus::CoreDiffers)
+            textWrapped(mine == GameStatus::CoreMissing
+                            ? "Le bon jeu, mais pas l'émulateur de cette console : installez-le dans Paramètres > Émulateurs (cores)."
+                            : "Votre émulateur n'est pas dans la même version que celui de l'hôte : mettez vos cores à jour "
+                              "(Paramètres > Mises à jour), et l'hôte aussi.",
+                        12.0f, Weight::Medium, theme::Muted, textW);
     }
     // Une console portable (Game Boy, GBA, DS) se joue de deux façons : chacun
     // sa console reliée aux autres (le mode choisi d'office), ou une seule
@@ -517,8 +618,8 @@ void FriendsScreen::drawGame(UiContext& ctx, float width, float height)
         why = "Choisissez d'abord un jeu";
     else if (session.members().size() < 2)
         why = "Attendez qu'un ami rejoigne le salon";
-    else if (session.members().size() > net::kNetPlayers)
-        why = "4 joueurs au plus pour une partie";
+    else if (game->link && session.members().size() > net::kNetPlayers)
+        why = "4 joueurs au plus pour une partie"; // (partie partagée : les suivants regardent)
     else if (ready != static_cast<int>(session.members().size()))
         why = "Tout le monde doit être « Prêt »";
     else if (missingSave)
@@ -526,7 +627,11 @@ void FriendsScreen::drawGame(UiContext& ctx, float width, float height)
     else if (!missingCore.empty())
         why = missingCore.c_str();
     if (button("Lancer la partie", {.style = ButtonStyle::Primary, .icon = draw::Icon::Play, .height = 40.0f,
-                                    .disabled = why != nullptr, .tooltip = why}))
+                                    .disabled = why != nullptr,
+                                    .tooltip = why ? why
+                                               : session.members().size() > net::kNetPlayers && !game->link
+                                                   ? "Les 4 premiers du salon jouent, les autres regardent la partie"
+                                                   : nullptr}))
         ctx.startNetplay();
     // La connexion avec l'ami le moins bien relié : à voir avant de lancer.
     // (Un membre ne mesure lui-même que sa liaison avec l'hôte.)
@@ -916,6 +1021,28 @@ void FriendsScreen::draw(UiContext& ctx)
     const float leftW = px(440.0f);
     const float rightW = avail.x - leftW - px(24.0f);
 
+    // Un lien nexoretro:// (QR code) : on rejoint ce salon tout de suite.
+    if (!ctx.nav.joinCode.empty()) {
+        if (ctx.session.state() == net::Session::State::Idle) {
+            std::snprintf(m_code, sizeof(m_code), "%s", ctx.nav.joinCode.c_str());
+            ctx.session.setNickname(ctx.settings.nickname);
+            ctx.online.chat.clear();
+            ctx.session.join(m_code, m_joinPassword);
+        } else {
+            ctx.notify("Quittez d'abord votre salon pour en rejoindre un autre");
+        }
+        ctx.nav.joinCode.clear();
+    }
+    // Tests : le QR code affiché d'office.
+    if (SDL_getenv("EMU_TEST_SHOWQR"))
+        m_showQr = true;
+    // Pas encore dans un salon : on cherche ceux du réseau local.
+    if (ctx.session.state() == net::Session::State::Idle) {
+        m_lan.start();
+        m_lan.update();
+    } else {
+        m_lan.stop();
+    }
     drawSalon(ctx, leftW, avail.y);
 
     ImGui::SameLine(0.0f, px(24.0f));

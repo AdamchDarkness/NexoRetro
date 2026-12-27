@@ -61,6 +61,7 @@ struct AppOptions {
     Input::Source inputSource = Input::Source::Auto;
     int inputPad = 0;
     std::string startScreen;       // "library", "game", "bios"... (tests)
+    std::string link;              // nexoretro://join?code=... (ouvert par un QR code ou un clic)
     bool openMenu = false;         // ouvrir le menu pause dès le lancement (tests)
     // Test réseau automatique : l'hôte écrit son code dans ce fichier,
     // l'invité le lit et se connecte ; ils échangent un message puis quittent.
@@ -149,7 +150,21 @@ private:
     void setMenuOpen(bool open);
     void handlePauseAction(ui::PauseAction action);
     void drawControlsScreen(); // menu pause > Commandes de la console
-    void captureRewind();      // photo de l'image qui vient d'être calculée (retour en arrière)
+    // Une image de jeu, calculée avec le run-ahead si possible (voir
+    // Settings::runAhead) : l'image vraie, puis N images d'avance pour
+    // l'affichage, et retour à l'image vraie.
+    void runGameFrame();
+    void captureRewind();
+    bool m_netTestCut = false;         // tests : coupure du réseau faite (EMU_NET_TEST_CUT)
+    bool m_netTestCutRelaunch = false; // ... la partie s'est arrêtée chez nous
+    bool m_netTestResumed = false;     // ... et a repris après la reconnexion
+    // Un lien nexoretro:// (QR code d'un salon) : aller le rejoindre.
+    void openLink(const std::string& link);
+    unsigned m_linkPoll = 0;
+    // Jeu en ligne : l'empreinte du core d'un jeu ("fichier:taille"), et
+    // l'état "prêt" une fois le bon fichier trouvé (le core est-il le même ?).
+    std::string coreStamp(const Game& game) const;
+    net::GameStatus readyStatus(const Game& game, const net::SalonGame& wanted) const;      // photo de l'image qui vient d'être calculée (retour en arrière)
     void drawSpeedrunOverlay(); // chrono et splits en jeu (mode speedrun)
     void drawInputDisplay();    // les touches appuyées, à l'écran (réglage)
     bool touchPadVisible() const; // la manette tactile est-elle affichée en jeu ?
@@ -232,6 +247,7 @@ private:
     bool m_controlsOpen = false;   // écran "Commandes" ouvert dans le menu pause
     bool m_slotsOpen = false;      // écran "Emplacements de sauvegarde" ouvert dans le menu pause
     bool m_achievementsOpen = false; // menu pause > Succès
+    bool m_touchEditing = false;     // menu pause > Manette tactile (disposition)
     struct LaunchAfterCore {       // jeu lancé dont l'émulateur se télécharge
         std::string core;
         std::filesystem::path game;
@@ -251,6 +267,11 @@ private:
     int m_testMenuFrames = 0;      // --menu : images jouées avant d'ouvrir le menu
     // Retour en arrière et avance rapide.
     Rewind m_rewind;
+    // Run-ahead : possible pour ce jeu (états fiables et assez légers), et
+    // la mesure de son coût (coupé si l'image prend trop de temps).
+    bool m_runAheadUsable = true;
+    std::string m_runAheadState;
+    double m_runAheadCost = 0.0; // durée moyenne d'une image, en ms
     bool m_rewindUsable = true; // faux pour les consoles aux états trop gros (PS2, GameCube...)
     // Une photo toutes les N images : 1 d'habitude, plus quand photographier
     // coûte cher (voir captureRewind).

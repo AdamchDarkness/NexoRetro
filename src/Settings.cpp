@@ -34,6 +34,7 @@ void Settings::load(const std::filesystem::path& file)
         else if (key == "wiiMousePointer") wiiMousePointer = number != 0;
         else if (key == "rewind") rewind = number != 0;
         else if (key == "fastForwardSpeed") fastForwardSpeed = number;
+        else if (key == "runAhead") runAhead = number < 0 ? 0 : number > 3 ? 3 : number;
         else if (key == "autoSaveState") autoSaveState = number != 0;
         else if (key == "autoScrape") autoScrape = number != 0;
         else if (key == "pcGames") pcGames = number != 0;
@@ -110,6 +111,7 @@ void Settings::save(const std::filesystem::path& file) const
         << "wiiMousePointer=" << wiiMousePointer << '\n'
         << "rewind=" << rewind << '\n'
         << "fastForwardSpeed=" << fastForwardSpeed << '\n'
+        << "runAhead=" << runAhead << '\n'
         << "autoSaveState=" << autoSaveState << '\n'
         << "autoScrape=" << autoScrape << '\n'
         << "pcGames=" << pcGames << '\n'

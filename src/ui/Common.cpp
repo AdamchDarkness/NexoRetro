@@ -62,6 +62,8 @@ const char* statusLabel(net::GameStatus status)
     case net::GameStatus::Ready: return "Prêt";
     case net::GameStatus::Missing: return "Jeu introuvable";
     case net::GameStatus::Different: return "Autre version";
+    case net::GameStatus::CoreMissing: return "Émulateur manquant";
+    case net::GameStatus::CoreDiffers: return "Autre version de l'émulateur";
     }
     return "";
 }

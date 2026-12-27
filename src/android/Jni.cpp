@@ -126,6 +126,20 @@ bool isTv()
     return callBool("isTv");
 }
 
+std::string takeLink()
+{
+    JNIEnv* e = env();
+    jmethodID m = e->GetStaticMethodID(bridge(), "takeLink", "()Ljava/lang/String;");
+    if (!m)
+        return {};
+    auto link = static_cast<jstring>(e->CallStaticObjectMethod(bridge(), m));
+    if (!link)
+        return {};
+    std::string text = fromJava(link);
+    e->DeleteLocalRef(link);
+    return text;
+}
+
 bool hasAllFilesAccess()
 {
     return callBool("hasAllFilesAccess");

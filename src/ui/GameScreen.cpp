@@ -503,6 +503,38 @@ void GameScreen::draw(UiContext& ctx)
     }
     space(12.0f);
 
+    // Mon suivi : où j'en suis, ma note, et un mot pour moi.
+    {
+        if (m_noteOf != game.path) {
+            m_noteOf = game.path;
+            std::snprintf(m_noteBuffer, sizeof(m_noteBuffer), "%s", record.note.c_str());
+        }
+        text("Mon suivi", 18.0f, Weight::ExtraBold);
+        space(4.0f);
+        static const char* const statuses[] = {"Pas de statut", "À jouer", "En cours", "Fini", "Terminé à 100 %", "Abandonné"};
+        int status = record.status;
+        if (segmented("##status", statuses, &status)) {
+            record.status = status;
+            // Fini ou terminé : il sort de la liste « à jouer » des collections.
+            ctx.userData.save();
+        }
+        ImGui::SameLine(0.0f, px(24.0f));
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + px(7.0f));
+        if (starRating("##rating", &record.rating))
+            ctx.userData.save();
+        space(8.0f);
+        if (textField("##note", m_noteBuffer, sizeof(m_noteBuffer), "Une note pour vous (code, astuce, où vous en êtes…)",
+                      std::min(rightW, px(720.0f)))) {
+            record.note = m_noteBuffer;
+            m_noteDirty = true;
+        }
+        if (m_noteDirty && !ImGui::IsAnyItemActive()) {
+            ctx.userData.save();
+            m_noteDirty = false;
+        }
+        space(14.0f);
+    }
+
     // Émulateur externe : ses sauvegardes et ses états, c'est lui qui les gère.
     if (game.system->pc) {
         text("Sauvegardes", 18.0f, Weight::ExtraBold);

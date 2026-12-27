@@ -62,20 +62,32 @@ bool Netplay::hostStart(Session& session, std::string& error)
         error = "Il faut au moins un ami dans le salon";
         return false;
     }
-    if (members.size() > kNetPlayers) {
-        error = "4 joueurs au plus pour une partie";
-        return false;
-    }
     for (const Member& m : members) {
         if (m.status != GameStatus::Ready) {
-            error = m.name + " n'a pas le bon fichier de jeu";
+            error = m.status == GameStatus::CoreMissing   ? m.name + " n'a pas l'émulateur de cette console"
+                    : m.status == GameStatus::CoreDiffers ? m.name + " n'a pas la même version de l'émulateur"
+                                                          : m.name + " n'a pas le bon fichier de jeu";
             return false;
         }
     }
 
+    // Les 4 premiers jouent, les suivants regardent. (EMU_NET_TEST_PLAYERS=n,
+    // tests : n joueurs seulement, pour avoir des spectateurs à 3.)
+    size_t maxPlayers = kNetPlayers;
+    if (const char* test = SDL_getenv("EMU_NET_TEST_PLAYERS"); test && SDL_atoi(test) >= 2)
+        maxPlayers = std::min<size_t>(kNetPlayers, static_cast<size_t>(SDL_atoi(test)));
     m_players.clear();
-    for (const Member& m : members)
-        m_players.push_back({m.id, static_cast<uint8_t>(m_players.size()), m.name});
+    m_spectators.clear();
+    for (const Member& m : members) {
+        if (m_players.size() < maxPlayers)
+            m_players.push_back({m.id, static_cast<uint8_t>(m_players.size()), m.name});
+        else
+            m_spectators.push_back({m.id, 0, m.name});
+    }
+    m_missing.clear();
+    m_joining.clear();
+    m_lateLoading.clear();
+    m_lateReady = false;
     m_isHost = true;
     m_localPort = 0;
     m_loaded.clear();
@@ -86,13 +98,25 @@ bool Netplay::hostStart(Session& session, std::string& error)
     m_generation = 0;
     m_phase = Phase::Loading;
 
+    session.sendApp(-1, startMessage());
+    m_messages.push_back(m_spectators.empty() ? "Lancement de la partie en ligne"
+                                              : "Lancement de la partie en ligne (" + std::to_string(m_spectators.size()) +
+                                                    " spectateur(s))");
+    return true;
+}
+
+std::string Netplay::startMessage() const
+{
+    // Les joueurs, puis (depuis la 0.11) les spectateurs : une ancienne
+    // version lit les joueurs et ignore la suite.
     ByteWriter w;
     w.u8(kStart).u8(static_cast<uint8_t>(m_players.size()));
     for (const Player& p : m_players)
         w.u8(p.memberId).u8(p.port).str(p.name);
-    session.sendApp(-1, w.data());
-    m_messages.push_back("Lancement de la partie en ligne");
-    return true;
+    w.u8(static_cast<uint8_t>(m_spectators.size()));
+    for (const Player& s : m_spectators)
+        w.u8(s.memberId).str(s.name);
+    return w.data();
 }
 
 void Netplay::launched(Session& session, bool ok, const std::string& coreInfo, bool rollbackSafe, const std::string& error)
@@ -142,7 +166,9 @@ void Netplay::stateApplied(Session& session)
 void Netplay::startRunning(uint8_t delay, uint8_t maxRollback)
 {
     m_delay = delay;
-    m_maxRollback = maxRollback;
+    // Spectateur : il ne devine jamais, il attend les vraies touches (il ne
+    // joue pas : un peu de retard ne se sent pas).
+    m_maxRollback = (!m_isHost && m_localPort < 0) ? 0 : maxRollback;
     m_frame = 0;
     // Les "délai" premières images n'ont pas de touches : manette au repos.
     for (Stream& s : m_streams) {
@@ -162,17 +188,25 @@ void Netplay::startRunning(uint8_t delay, uint8_t maxRollback)
     m_pendingChecks.clear();
     m_clients.clear();
     for (const Player& p : m_players)
-        if (p.memberId != 0) {
+        if (p.memberId != 0 && p.memberId != kNoMember) {
             ClientSync c;
             c.haveNext.fill(delay);
             m_clients[p.memberId] = c;
         }
+    for (const Player& s : m_spectators) {
+        ClientSync c;
+        c.haveNext.fill(delay);
+        m_clients[s.memberId] = c;
+    }
     m_hostHasMine = delay;
     m_hostFrame = 0;
     m_ticks = 0;
     m_stalledSince = 0;
     m_delayed.clear();
     m_phase = Phase::Running;
+    if (!m_isHost && m_localPort < 0)
+        m_messages.push_back("C'est parti ! Vous regardez la partie");
+    else
     m_messages.push_back(maxRollback > 0 ? "C'est parti ! (rollback " + std::to_string(maxRollback) + " images)"
                                          : "C'est parti ! (mode délai : " + std::to_string(delay) + " images)");
 }
@@ -197,7 +231,16 @@ void Netplay::onAppMessage(Session& session, uint8_t from, const std::string& da
             p.port = r.u8();
             p.name = r.str();
         }
-        m_localPort = portOf(session.selfId());
+        m_spectators.clear();
+        if (const uint8_t count = r.u8(); r.ok())
+            for (uint8_t i = 0; i < count && r.ok(); ++i) {
+                Player s;
+                s.memberId = r.u8();
+                s.name = r.str();
+                if (r.ok())
+                    m_spectators.push_back(s);
+            }
+        m_localPort = portOf(session.selfId()); // -1 : spectateur
         m_launched = false;
         m_stopped = false;
         m_desyncs = m_resyncs = m_rollbackCount = m_deepestRollback = 0;
@@ -207,15 +250,34 @@ void Netplay::onAppMessage(Session& session, uint8_t from, const std::string& da
         m_stateReceived = 0;
         m_stateComplete = false;
         m_phase = Phase::Loading;
-        m_messages.push_back("L'hôte lance la partie");
+        m_messages.push_back(m_localPort < 0 ? "Vous regardez la partie (spectateur)" : "L'hôte lance la partie");
         break;
     }
     case kLoaded: {
-        if (!m_isHost || m_phase != Phase::Loading)
+        if (!m_isHost)
             break;
         const bool ok = r.u8() != 0;
         const std::string core = r.str();
         const std::string error = r.str();
+        if (m_lateLoading.erase(from)) {
+            // Arrivé pendant la partie : le même émulateur, ou il ne peut pas suivre.
+            if (!ok || core != m_localCore) {
+                const std::string why = !ok ? error : "pas la même version de l'émulateur que l'hôte (" + core + ")";
+                session.sendApp(from, ByteWriter().u8(kStop).str("Impossible de suivre la partie : " + why).data());
+                std::erase_if(m_spectators, [&](const Player& s) { return s.memberId == from; });
+                for (Player& p : m_players)
+                    if (p.memberId == from) {
+                        m_missing.push_back({p.port, p.name, SDL_GetTicks()});
+                        p.memberId = kNoMember;
+                    }
+                break;
+            }
+            m_loaded[from] = core;
+            m_lateReady = true; // la partie sera renvoyée à tous (voir update)
+            break;
+        }
+        if (m_phase != Phase::Loading)
+            break;
         if (!ok) {
             stop(session, "Impossible de lancer le jeu chez " + nameOf(from) + " : " + error);
             break;
@@ -262,34 +324,7 @@ void Netplay::onAppMessage(Session& session, uint8_t from, const std::string& da
     case kApplied:
         if (m_isHost && m_phase == Phase::Syncing) {
             m_applied.insert(from);
-            if (m_applied.size() + 1 == m_players.size()) {
-                // Réglages selon le ping le plus mauvais (et la latence
-                // simulée des tests).
-                int worstPing = m_simulatedLatencyMs;
-                for (const Member& m : session.members())
-                    worstPing = std::max(worstPing, m.pingMs + m_simulatedLatencyMs);
-                const int pingFrames = static_cast<int>(std::ceil(worstPing / 16.7));
-                uint8_t delay = 0, rollback = 0;
-                // EMU_NET_FORCE_DELAY : forcer le mode délai (pour comparer, en test).
-                // Console trop lourde : rollback seulement si l'hôte l'a demandé
-                // (photos différentielles), avec moins de profondeur.
-                const bool heavy = m_stateSize > kMaxRollbackState;
-                if (heavy && m_heavyRollback && m_rollbackSafe && !SDL_getenv("EMU_NET_FORCE_DELAY")) {
-                    delay = 2;
-                    rollback = static_cast<uint8_t>(std::clamp(pingFrames + 2, 3, 6));
-                    SDL_Log("Netplay : état de %zu Mo, rollback avec photos différentielles", m_stateSize / (1024 * 1024));
-                } else if (heavy || !m_rollbackSafe || SDL_getenv("EMU_NET_FORCE_DELAY")) {
-                    // Console trop lourde : mode délai, assez pour couvrir l'aller-retour.
-                    delay = static_cast<uint8_t>(std::clamp(static_cast<int>(std::ceil((worstPing + 25.0) / 16.7)), 2, 12));
-                } else {
-                    // Rollback : 1 ou 2 images de délai, et de quoi revenir
-                    // en arrière un peu plus loin que l'aller-retour.
-                    delay = worstPing > 80 ? 2 : 1;
-                    rollback = static_cast<uint8_t>(std::clamp(pingFrames + 3, 4, 12));
-                }
-                session.sendApp(-1, ByteWriter().u8(kGo).u8(delay).u8(rollback).data());
-                startRunning(delay, rollback);
-            }
+            maybeGo(session);
         }
         break;
     case kGo:
@@ -325,11 +360,143 @@ void Netplay::onAppMessage(Session& session, uint8_t from, const std::string& da
     }
 }
 
-void Netplay::onMemberLeft(Session& session, const std::string& reason)
+void Netplay::maybeGo(Session& session)
 {
-    if (m_isHost && active()) {
+    if (!m_isHost || m_phase != Phase::Syncing || m_hostNeedsState || m_applied.size() < expectedClients())
+        return;
+    // Réglages selon le ping le plus mauvais (et la latence
+    // simulée des tests).
+    int worstPing = m_simulatedLatencyMs;
+    for (const Member& m : session.members())
+        worstPing = std::max(worstPing, m.pingMs + m_simulatedLatencyMs);
+    const int pingFrames = static_cast<int>(std::ceil(worstPing / 16.7));
+    uint8_t delay = 0, rollback = 0;
+    // EMU_NET_FORCE_DELAY : forcer le mode délai (pour comparer, en test).
+    // Console trop lourde : rollback seulement si l'hôte l'a demandé
+    // (photos différentielles), avec moins de profondeur.
+    const bool heavy = m_stateSize > kMaxRollbackState;
+    if (heavy && m_heavyRollback && m_rollbackSafe && !SDL_getenv("EMU_NET_FORCE_DELAY")) {
+        delay = 2;
+        rollback = static_cast<uint8_t>(std::clamp(pingFrames + 2, 3, 6));
+        SDL_Log("Netplay : état de %zu Mo, rollback avec photos différentielles", m_stateSize / (1024 * 1024));
+    } else if (heavy || !m_rollbackSafe || SDL_getenv("EMU_NET_FORCE_DELAY")) {
+        // Console trop lourde : mode délai, assez pour couvrir l'aller-retour.
+        delay = static_cast<uint8_t>(std::clamp(static_cast<int>(std::ceil((worstPing + 25.0) / 16.7)), 2, 12));
+    } else {
+        // Rollback : 1 ou 2 images de délai, et de quoi revenir
+        // en arrière un peu plus loin que l'aller-retour.
+        delay = worstPing > 80 ? 2 : 1;
+        rollback = static_cast<uint8_t>(std::clamp(pingFrames + 3, 4, 12));
+    }
+    session.sendApp(-1, ByteWriter().u8(kGo).u8(delay).u8(rollback).data());
+    startRunning(delay, rollback);
+}
+
+size_t Netplay::expectedClients() const
+{
+    // (Sans ceux qui chargent encore le jeu : ils auront la partie suivante.)
+    size_t count = 0;
+    for (const Player& s : m_spectators)
+        count += m_lateLoading.count(s.memberId) ? 0 : 1;
+    for (const Player& p : m_players)
+        if (p.memberId != 0 && p.memberId != kNoMember && !m_lateLoading.count(p.memberId))
+            ++count;
+    return count;
+}
+
+bool Netplay::isSpectator(uint8_t memberId) const
+{
+    for (const Player& s : m_spectators)
+        if (s.memberId == memberId)
+            return true;
+    return false;
+}
+
+void Netplay::onMemberLeft(Session& session, uint8_t memberId, const std::string& reason)
+{
+    if (!m_isHost || !active())
+        return;
+    m_joining.erase(memberId);
+    m_lateLoading.erase(memberId);
+    m_loaded.erase(memberId);
+    m_applied.erase(memberId);
+    m_clients.erase(memberId);
+    // Un spectateur s'en va : la partie continue sans lui.
+    if (isSpectator(memberId)) {
+        std::erase_if(m_spectators, [&](const Player& s) { return s.memberId == memberId; });
+        maybeGo(session);
+        return;
+    }
+    const int port = portOf(memberId);
+    if (port < 0)
+        return;
+    // Un joueur, en pleine partie : on l'attend (il revient tout seul s'il a
+    // seulement perdu la connexion). Pendant le chargement : on arrête.
+    if (m_phase != Phase::Running) {
         session.sendApp(-1, ByteWriter().u8(kStop).str(reason).data());
         finish(reason);
+        return;
+    }
+    const std::string name = nameOf(memberId);
+    for (Player& p : m_players)
+        if (p.memberId == memberId)
+            p.memberId = kNoMember;
+    m_missing.push_back({static_cast<uint8_t>(port), name, SDL_GetTicks()});
+    const std::string text = name + " a perdu la connexion : la partie l'attend (60 s)…";
+    session.sendApp(-1, ByteWriter().u8(kWarning).str(text).data());
+    m_messages.push_back(text);
+}
+
+void Netplay::onMemberJoined(Session& session, uint8_t memberId)
+{
+    // Un ami arrive pendant la partie : son jeu est vérifié (Session), puis
+    // il devient spectateur, ou reprend sa place s'il l'avait perdue.
+    (void)session;
+    if (m_isHost && active())
+        m_joining.insert(memberId);
+}
+
+void Netplay::admitLate(Session& session)
+{
+    for (auto it = m_joining.begin(); it != m_joining.end();) {
+        const uint8_t id = *it;
+        const Member* member = nullptr;
+        for (const Member& m : session.members())
+            if (m.id == id)
+                member = &m;
+        if (!member) {
+            it = m_joining.erase(it);
+            continue;
+        }
+        if (member->status == GameStatus::Unknown || member->status == GameStatus::Checking) {
+            ++it; // vérification de son jeu en cours
+            continue;
+        }
+        it = m_joining.erase(it);
+        if (member->status != GameStatus::Ready) {
+            session.sendApp(id, ByteWriter().u8(kWarning).str("Une partie est en cours, mais vous n'avez pas le même jeu ou le même "
+                                                              "émulateur : vous ne pouvez pas la regarder").data());
+            continue;
+        }
+        // Le même pseudo qu'un joueur parti : il reprend sa place.
+        bool back = false;
+        for (auto miss = m_missing.begin(); miss != m_missing.end(); ++miss)
+            if (miss->name == member->name) {
+                for (Player& p : m_players)
+                    if (p.port == miss->port)
+                        p.memberId = id;
+                m_missing.erase(miss);
+                back = true;
+                break;
+            }
+        if (!back)
+            m_spectators.push_back({id, 0, member->name});
+        const std::string text = back ? member->name + " est de retour : la partie reprend…" : member->name + " regarde la partie";
+        session.sendApp(-1, ByteWriter().u8(kWarning).str(text).data());
+        m_messages.push_back(text);
+        // Il démarre le jeu ; quand il est prêt, la partie est renvoyée à tous.
+        session.sendApp(id, startMessage());
+        m_lateLoading.insert(id);
     }
 }
 
@@ -342,7 +509,7 @@ void Netplay::onSalonClosed(const std::string& reason)
 void Netplay::update(Session& session)
 {
     // Hôte, pendant le chargement : tout le monde a-t-il démarré le jeu ?
-    if (m_isHost && m_phase == Phase::Loading && m_launched && m_loaded.size() + 1 == m_players.size()) {
+    if (m_isHost && m_phase == Phase::Loading && m_launched && m_loaded.size() >= expectedClients()) {
         // Il faut le même émulateur, dans la même version, partout.
         for (const auto& [id, core] : m_loaded) {
             if (core != m_localCore) {
@@ -354,6 +521,21 @@ void Netplay::update(Session& session)
         }
         m_phase = Phase::Syncing;
         m_hostNeedsState = true;
+    }
+    if (m_isHost && active()) {
+        admitLate(session);
+        // Un joueur qui ne revient pas : on arrête au bout d'une minute.
+        for (const Missing& miss : m_missing)
+            if (SDL_GetTicks() - miss.since > 60000) {
+                stop(session, miss.name + " n'est pas revenu : partie arrêtée");
+                return;
+            }
+        // Les arrivants ont chargé le jeu : tout le monde repart de la partie de l'hôte.
+        if (m_lateReady && m_phase == Phase::Running && m_lateLoading.empty()) {
+            m_lateReady = false;
+            resync();
+        }
+        maybeGo(session); // (un spectateur parti pendant l'envoi)
     }
     if (m_phase != Phase::Running)
         session.takeFrames(); // rien à en faire pour l'instant
@@ -463,7 +645,8 @@ int Netplay::tick(Session& session, Emulator& emulator, const PadInput& local)
     if (m_isHost) {
         int slowest = std::numeric_limits<int>::max();
         for (const auto& [id, c] : m_clients)
-            slowest = std::min(slowest, static_cast<int>(c.frame) + std::max(0, session.pingOf(id)) / 34);
+            if (portOf(id) >= 0) // (les spectateurs ne freinent pas les joueurs)
+                slowest = std::min(slowest, static_cast<int>(c.frame) + std::max(0, session.pingOf(id)) / 34);
         remote = slowest == std::numeric_limits<int>::max() ? static_cast<int>(m_frame) : slowest;
     } else {
         remote = static_cast<int>(m_hostFrame) + std::max(0, session.pingOf(0)) / 34;
@@ -620,8 +803,8 @@ void Netplay::receiveFrames(Session& session)
         if (m_isHost) {
             // Un membre envoie : où il en est, ce qu'il a déjà, et ses touches.
             const auto client = m_clients.find(packet.from);
-            const int port = portOf(packet.from);
-            if (client == m_clients.end() || port < 0)
+            const int port = portOf(packet.from); // -1 : spectateur (pas de touches)
+            if (client == m_clients.end())
                 continue;
             client->second.frame = std::max(client->second.frame, r.u32());
             const uint8_t ports = std::min<uint8_t>(r.u8(), kNetPlayers);
@@ -668,9 +851,10 @@ void Netplay::sendFrames(Session& session)
 
     if (m_isHost) {
         for (auto& [id, client] : m_clients) {
-            const int clientPort = portOf(id);
+            const int clientPort = portOf(id); // -1 : spectateur, il reçoit tout le monde
             ByteWriter w;
-            w.u8(m_generation).u32(m_frame).u32(m_streams[clientPort].next).u8(static_cast<uint8_t>(m_players.size() - 1));
+            w.u8(m_generation).u32(m_frame).u32(clientPort >= 0 ? m_streams[clientPort].next : 0u);
+            w.u8(static_cast<uint8_t>(clientPort >= 0 ? m_players.size() - 1 : m_players.size()));
             for (size_t p = 0; p < m_players.size(); ++p) {
                 if (static_cast<int>(p) == clientPort)
                     continue;
@@ -684,8 +868,12 @@ void Netplay::sendFrames(Session& session)
         w.u8(m_generation).u32(m_frame).u8(kNetPlayers);
         for (const Stream& s : m_streams)
             w.u32(s.next);
-        const Stream& mine = m_streams[m_localPort];
-        appendRun(w, mine, std::max(m_hostHasMine, mine.inputs.empty() ? 0u : mine.inputs.begin()->first));
+        if (m_localPort >= 0) {
+            const Stream& mine = m_streams[m_localPort];
+            appendRun(w, mine, std::max(m_hostHasMine, mine.inputs.empty() ? 0u : mine.inputs.begin()->first));
+        } else {
+            w.u32(0).u8(0); // spectateur : pas de touches
+        }
         sendFrame(session, -1, w.data());
     }
 
@@ -745,6 +933,7 @@ void Netplay::resync()
 {
     if (!m_isHost || m_phase != Phase::Running)
         return;
+    m_lateReady = false; // (ceux qui arrivaient reçoivent cette partie-là aussi)
     // Comme au lancement : l'hôte photographie SA partie (App::updateNetplay,
     // via hostNeedsState), l'envoie avec un nouveau numéro de manche, chacun
     // la recharge, puis "C'est parti" repart de l'image 0. Une pause d'une
@@ -830,6 +1019,11 @@ std::string Netplay::statusText() const
         // On ne prévient qu'après une demi-seconde d'attente (sinon ça clignote).
         if (!m_stalledSince || SDL_GetTicks() - m_stalledSince < 500)
             return {};
+        if (m_isHost && !m_missing.empty()) {
+            const Missing& miss = m_missing.front();
+            const int left = 60 - static_cast<int>((SDL_GetTicks() - miss.since) / 1000);
+            return miss.name + " a perdu la connexion : on l'attend encore " + std::to_string(std::max(0, left)) + " s…";
+        }
         const uint32_t lowest = minConfirmed();
         std::string names;
         for (const Player& p : m_players)

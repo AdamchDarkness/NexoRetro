@@ -32,6 +32,16 @@
 //   4. 'G' Partie : l'hôte donne le départ, avec le délai et la profondeur
 //      de rollback. Chaque joueur envoie ses touches à l'hôte, qui relaie
 //      celles de chacun à tous les autres (topologie en étoile).
+//
+// Au-delà de 4 membres, les autres regardent : ce sont des "spectateurs".
+// Ils reçoivent les touches de tous les joueurs et calculent la même partie,
+// sans jamais deviner (ils attendent les vraies touches), et sans freiner
+// les joueurs. Un ami qui arrive pendant la partie devient spectateur.
+//
+// Un joueur qui perd la connexion n'arrête plus la partie : elle se met en
+// pause pendant qu'on l'attend (60 s). Son émulateur rejoint le salon tout
+// seul (Session) ; l'hôte lui rend sa place de joueur (même pseudo) et
+// renvoie la partie à tout le monde, comme une resynchronisation.
 
 #include "Session.hpp"
 
@@ -85,7 +95,9 @@ public:
     // App transmet chaque message de jeu reçu, et appelle update() à chaque image.
     void onAppMessage(Session& session, uint8_t from, const std::string& data);
     void update(Session& session);
-    void onMemberLeft(Session& session, const std::string& reason);
+    // Un membre arrive (spectateur, ou joueur qui revient) ou s'en va.
+    void onMemberJoined(Session& session, uint8_t memberId);
+    void onMemberLeft(Session& session, uint8_t memberId, const std::string& reason);
     void onSalonClosed(const std::string& reason);
 
     // --- Chargement : App démarre le jeu, puis rend compte ---------------
@@ -113,6 +125,8 @@ public:
     int rollbackFrames() const { return m_maxRollback; }
     int localPort() const { return m_localPort; }
     const std::vector<Player>& players() const { return m_players; }
+    const std::vector<Player>& spectators() const { return m_spectators; }
+    bool spectating() const { return m_phase != Phase::Idle && !m_isHost && m_localPort < 0; }
     int desyncs() const { return m_desyncs; }
     int resyncs() const { return m_resyncs; }
     int rollbacks() const { return m_rollbackCount; }
@@ -172,10 +186,30 @@ private:
     bool restoreState(uint32_t frame, std::string& out) const;
     int portOf(uint8_t memberId) const;
     std::string nameOf(uint8_t memberId) const;
+    bool isSpectator(uint8_t memberId) const;
+    // Hôte : combien de membres doivent répondre (joueurs présents + spectateurs, hôte exclu).
+    size_t expectedClients() const;
+    // Hôte : tout le monde a chargé la partie ? Alors c'est parti.
+    void maybeGo(Session& session);
+    // Hôte : les amis arrivés pendant la partie, une fois leur jeu vérifié.
+    void admitLate(Session& session);
+    std::string startMessage() const;
 
     Phase m_phase = Phase::Idle;
     bool m_isHost = false;
     std::vector<Player> m_players;
+    std::vector<Player> m_spectators; // (port inutilisé)
+    // Hôte : les joueurs partis en pleine partie, qu'on attend.
+    static constexpr uint8_t kNoMember = 0xFF; // place d'un joueur parti
+    struct Missing {
+        uint8_t port = 0;
+        std::string name;
+        Uint64 since = 0;
+    };
+    std::vector<Missing> m_missing;
+    std::set<uint8_t> m_joining;     // arrivés pendant la partie, jeu en cours de vérification
+    std::set<uint8_t> m_lateLoading; // ... qui chargent le jeu
+    bool m_lateReady = false;        // ... prêts : renvoyer la partie à tous
     int m_delay = 2;
     int m_maxRollback = 8;
     int m_localPort = 0;

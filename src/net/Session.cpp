@@ -318,6 +318,8 @@ std::vector<Address> Session::ownCandidates() const
 
 void Session::sendRaw(const Address& to, const void* data, size_t size)
 {
+    if (SDL_GetTicks() < m_cutUntil)
+        return; // (tests : réseau coupé)
     if (m_relay && to.ip == relay::kVirtualIp) {
         // Chiffré de bout en bout, puis confié au relais avec la place du
         // destinataire (côté hôte) ; un joueur n'écrit qu'à l'hôte (place 0).
@@ -462,6 +464,8 @@ bool Session::host(const std::string& salonName, const std::string& password)
 
 bool Session::join(const std::string& code, const std::string& password)
 {
+    m_lastCode = code;
+    m_lastPassword = password;
     const std::optional<Invite> invite = decodeInvite(code);
     if (!invite || invite->candidates.empty()) {
         event(Event::Type::Error, "Ce code n'est pas valide : vérifiez qu'il est complet");
@@ -540,6 +544,7 @@ bool Session::acceptAnswer(const std::string& code)
 
 void Session::leave()
 {
+    m_rejoining = false;
     // On prévient les autres, sans attendre de réponse.
     if (m_state == State::Hosting)
         for (auto& [id, peer] : m_peers)
@@ -598,7 +603,7 @@ std::string Session::gameMessage() const
 {
     ByteWriter w;
     if (m_game)
-        w.u64(m_game->hash).u64(m_game->size).str(m_game->systemId).str(m_game->title).u8(m_game->link ? 1 : 0);
+        w.u64(m_game->hash).u64(m_game->size).str(m_game->systemId).str(m_game->title).u8(m_game->link ? 1 : 0).str(m_game->core);
     else
         w.u64(0).u64(0).str("").str("");
     return w.data();
@@ -689,6 +694,7 @@ void Session::removePeer(uint8_t id, const std::string& reason)
 {
     if (m_peers.erase(id)) {
         event(Event::Type::MemberLeft, reason);
+        m_events.back().from = id;
         broadcastRoster();
     }
 }
@@ -742,6 +748,14 @@ void Session::update()
 {
     if (m_state == State::Idle || !m_socket.isOpen())
         return;
+    // Tests : réseau coupé, tout ce qui arrive est perdu.
+    if (SDL_GetTicks() < m_cutUntil) {
+        uint8_t lost[2048];
+        Address from;
+        while (m_socket.receive(from, lost, sizeof(lost))) {
+        }
+        return;
+    }
 
     // 1. Lire tout ce qui est arrivé.
     uint8_t buffer[2048];
@@ -787,6 +801,10 @@ void Session::update()
     // 2. Envoyer ce qui doit l'être selon l'état.
     switch (m_state) {
     case State::Joining:
+        if (m_rejoining && now - m_rejoinSince > 90000) {
+            closeSalon("Impossible de retrouver l'hôte : reconnexion abandonnée");
+            return;
+        }
         if (now - m_lastProbe > kProbeIntervalMs) {
             const std::string hello = ByteWriter().u8(kProtocolVersion).u32(m_nonce).u64(m_passwordHash).str(m_nickname).data();
             for (const Address& a : m_targets)
@@ -820,8 +838,18 @@ void Session::update()
     }
     case State::InSalon:
         serviceLink(m_hostLink, now);
-        if (now - m_hostLink.lastReceived > kTimeoutMs)
-            closeSalon("L'hôte ne répond plus : connexion perdue");
+        if (now - m_hostLink.lastReceived > kTimeoutMs) {
+            // Plus de nouvelles de l'hôte (Wi-Fi coupé, passage en 4G...) :
+            // on le rejoint de nouveau tout seul, avec le même code. S'il
+            // était en partie, il nous rend notre place (voir Netplay).
+            const std::string code = m_lastCode;
+            const std::string password = m_lastPassword;
+            closeSalon("Connexion à l'hôte perdue : reconnexion automatique…");
+            if (!code.empty() && join(code, password)) {
+                m_rejoining = true;
+                m_rejoinSince = now;
+            }
+        }
         break;
     default:
         break;
@@ -834,6 +862,21 @@ void Session::handlePacket(const Address& from, const uint8_t* data, size_t size
 {
     if (debugLog() && (size < kHeader || data[8] != static_cast<uint8_t>(Packet::Frame)))
         SDL_Log("[net] <- %s type %d (%zu o)", from.toString().c_str(), size >= kHeader ? data[8] : -1, size);
+    // Un émulateur du réseau local cherche des salons (numéro de salon 0) :
+    // l'hôte se présente. (Le code d'invitation n'est pas un secret : le
+    // mot de passe, lui, n'est jamais envoyé.)
+    if (size >= kHeader && std::memcmp(data, kMagic, 4) == 0 && read32(data + 4) == 0 &&
+        data[8] == static_cast<uint8_t>(Packet::Discover)) {
+        if (m_isHost && m_state == State::Hosting && !m_inviteCode.empty()) {
+            ByteWriter w;
+            w.raw(std::string_view(reinterpret_cast<const char*>(kMagic), 4)).u32(0).u8(static_cast<uint8_t>(Packet::Beacon));
+            w.u8(kProtocolVersion).str(m_salonName).str(m_inviteCode).str(m_nickname).str(m_game ? m_game->title : "");
+            w.u8(static_cast<uint8_t>(m_peers.size() + 1)).u8(m_passwordHash != 0 ? 1 : 0);
+            const std::string p = w.data();
+            sendRaw(from, p.data(), p.size());
+        }
+        return;
+    }
     // On ignore tout ce qui ne vient pas de notre salon.
     if (size < kHeader || std::memcmp(data, kMagic, 4) != 0 || read32(data + 4) != m_sessionId)
         return;
@@ -859,7 +902,9 @@ void Session::handlePacket(const Address& from, const uint8_t* data, size_t size
             m_targets.clear();
             setState(State::InSalon);
             detail(m_relay ? std::string("Relié par le relais (adresse de l'hôte cachée)") : "Relié à " + from.toString());
-            event(Event::Type::Joined, "Vous avez rejoint « " + m_salonName + " »");
+            event(Event::Type::Joined, m_rejoining ? "Reconnecté à « " + m_salonName + " »"
+                                                   : "Vous avez rejoint « " + m_salonName + " »");
+            m_rejoining = false;
         }
         break;
     case Packet::Reject:
@@ -985,6 +1030,7 @@ void Session::handleHello(const Address& from, const std::string& payload)
 
     send(from, Packet::Welcome, ByteWriter().u8(id).str(m_salonName).data());
     event(Event::Type::MemberJoined, peer.name + " a rejoint le salon");
+    m_events.back().from = id;
     if (m_game)
         sendReliable(peer.link, Kind::Game, gameMessage());
     broadcastRoster();
@@ -1063,6 +1109,9 @@ void Session::handleMessage(const Address& from, Kind kind, const std::string& d
         if (!r.ok())
             break;
         g.link = r.u8() == 1;
+        // (Le core n'est envoyé que depuis la version 0.11 : absent, on ne compare pas.)
+        if (const std::string core = r.str(); r.ok())
+            g.core = core;
         if (g.hash == 0)
             m_game.reset();
         else
@@ -1082,6 +1131,79 @@ void Session::handleMessage(const Address& from, Kind kind, const std::string& d
     case Kind::Status:
         break;
     }
+}
+
+// --- Salons du réseau local ------------------------------------------------------------
+
+LanFinder::LanFinder() = default;
+LanFinder::~LanFinder() = default;
+
+void LanFinder::start()
+{
+    if (m_socket)
+        return;
+    m_socket = std::make_unique<UdpSocket>();
+    if (!m_socket->open(0)) {
+        m_socket.reset();
+        return;
+    }
+    m_lastProbe = 0;
+}
+
+void LanFinder::stop()
+{
+    m_socket.reset();
+    m_salons.clear();
+}
+
+bool LanFinder::running() const
+{
+    return m_socket != nullptr;
+}
+
+void LanFinder::update()
+{
+    if (!m_socket)
+        return;
+    const Uint64 now = SDL_GetTicks();
+    if (m_lastProbe == 0 || now - m_lastProbe > 1500) {
+        m_lastProbe = now;
+        ByteWriter w;
+        w.raw(std::string_view(reinterpret_cast<const char*>(kMagic), 4)).u32(0).u8(static_cast<uint8_t>(Session::Packet::Discover));
+        const std::string probe = w.data();
+        std::vector<uint32_t> targets = broadcastAddresses();
+        targets.push_back(0x7F000001); // ce PC (deux émulateurs ouverts)
+        for (uint32_t ip : targets)
+            for (int i = 0; i < kLanPorts; ++i)
+                m_socket->sendTo({ip, static_cast<uint16_t>(kLanPortBase + i)}, probe.data(), probe.size());
+    }
+    uint8_t buffer[1500];
+    Address from;
+    while (const size_t n = m_socket->receive(from, buffer, sizeof(buffer))) {
+        if (n < kHeader || std::memcmp(buffer, kMagic, 4) != 0 || read32(buffer + 4) != 0 ||
+            buffer[8] != static_cast<uint8_t>(Session::Packet::Beacon))
+            continue;
+        ByteReader r(std::string_view(reinterpret_cast<const char*>(buffer + kHeader), n - kHeader));
+        const uint8_t version = r.u8();
+        LanSalon salon;
+        salon.name = r.str();
+        salon.code = r.str();
+        salon.host = r.str();
+        salon.game = r.str();
+        salon.players = r.u8();
+        salon.password = r.u8() == 1;
+        salon.seen = now;
+        if (!r.ok() || salon.code.empty() || version != kProtocolVersion)
+            continue; // (version différente : la partie serait refusée de toute façon)
+        // Le même salon répond par plusieurs chemins (box, 127.0.0.1...) : une seule ligne.
+        auto it = std::find_if(m_salons.begin(), m_salons.end(), [&](const LanSalon& s) { return s.code == salon.code; });
+        if (it != m_salons.end())
+            *it = salon;
+        else
+            m_salons.push_back(salon);
+    }
+    // Un salon qui ne répond plus depuis 5 s a fermé.
+    std::erase_if(m_salons, [&](const LanSalon& s) { return now - s.seen > 5000; });
 }
 
 } // namespace net

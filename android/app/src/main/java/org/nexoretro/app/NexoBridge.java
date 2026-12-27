@@ -57,6 +57,13 @@ public final class NexoBridge {
     // --- L'appareil ----------------------------------------------------------------------
 
     /** Version TV (BuildConfig), ou une télé qui fait tourner la version mobile. */
+    // Le lien nexoretro:// reçu par l'appli (QR code d'un salon), une seule fois.
+    public static String takeLink() {
+        String link = NexoActivity.pendingLink;
+        NexoActivity.pendingLink = null;
+        return link;
+    }
+
     public static boolean isTv() {
         if (BuildConfig.IS_TV)
             return true;

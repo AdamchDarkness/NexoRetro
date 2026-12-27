@@ -107,7 +107,9 @@ bool parseArgs(int argc, char** argv, AppOptions& out)
         // copie. Permet de comparer avec == au lieu de strcmp().
         // SDL nous donne les arguments en UTF-8, d'où fromUtf8().
         const std::string_view arg = argv[i];
-        if (arg == "--data" && i + 1 < argc) {
+        if (arg.starts_with("nexoretro://"))
+            out.link = std::string(arg); // (lien d'un salon : voir App::openLink)
+        else if (arg == "--data" && i + 1 < argc) {
             out.dataDir = fromUtf8(argv[++i]);
             out.dataDirGiven = true;
         }

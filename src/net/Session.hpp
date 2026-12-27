@@ -47,6 +47,10 @@ enum class GameStatus : uint8_t {
     Ready,     // il a exactement le même fichier
     Missing,   // il n'a pas ce jeu
     Different, // il a ce jeu, mais pas la même version du fichier
+    // Le bon fichier, mais pas l'émulateur qui va avec : (ajoutés à la fin,
+    // pour qu'une ancienne version comprenne encore les autres valeurs).
+    CoreMissing, // il n'a pas le core de cette console
+    CoreDiffers, // il a ce core, mais pas la même version que l'hôte
 };
 
 // Le jeu choisi par l'hôte. L'empreinte identifie le fichier exact.
@@ -58,6 +62,10 @@ struct SalonGame {
     // Mode câble link : chacun joue SON jeu de cette console (avec sa
     // sauvegarde), reliés par le câble. Sinon : tous le même fichier.
     bool link = false;
+    // Le core de l'hôte : "nom du fichier:taille". Comparé avant la partie,
+    // pour prévenir tout de suite au lieu d'échouer au lancement. (Vide :
+    // hôte d'une ancienne version, on ne compare pas.)
+    std::string core;
 };
 
 struct Member {
@@ -107,6 +115,11 @@ public:
     bool hostViaRelay(const std::string& salonName, const std::string& password, const std::string& relayCode);
     bool viaRelay() const { return m_relay; }
     bool join(const std::string& code, const std::string& password);
+    // Membre : la connexion à l'hôte vient d'être perdue, on le rejoint de
+    // nouveau tout seul (pendant 90 s au plus).
+    bool rejoining() const { return m_rejoining; }
+    // Tests : coupe le réseau pendant ms millisecondes (plus rien n'entre ni ne sort).
+    void simulateCut(int ms) { m_cutUntil = SDL_GetTicks() + static_cast<Uint64>(ms); }
     // Côté hôte : le code de réponse envoyé par un ami (si la box bloque).
     bool acceptAnswer(const std::string& code);
     void leave();
@@ -153,7 +166,9 @@ public:
 
 private:
     // Types de paquets. Les messages "fiables" voyagent dans Reliable.
-    enum class Packet : uint8_t { Hello = 1, Welcome, Reject, Punch, Ping, Pong, Reliable, Ack, Bye, Frame, Voice };
+    friend class LanFinder; // (il parle le même protocole : Discover / Beacon)
+    enum class Packet : uint8_t { Hello = 1, Welcome, Reject, Punch, Ping, Pong, Reliable, Ack, Bye, Frame, Voice,
+                                  Discover, Beacon }; // Discover / Beacon : salons du réseau local (voir LanFinder)
     enum class Kind : uint8_t { Chat = 1, Roster, Game, Status, Kick, App };
 
     // Une liaison avec un autre émulateur (fiabilité + ping).
@@ -224,6 +239,12 @@ private:
     uint64_t m_passwordHash = 0;
     std::string m_nickname = "Joueur";
     std::string m_salonName;
+    // Reconnexion automatique (membre) : le code et le mot de passe du salon.
+    std::string m_lastCode;
+    std::string m_lastPassword;
+    bool m_rejoining = false;
+    Uint64 m_rejoinSince = 0;
+    Uint64 m_cutUntil = 0; // tests : réseau coupé jusqu'à cette heure
 
     // Préparation : adresse publique (STUN) et ouverture de port (UPnP).
     std::optional<StunRequest> m_stun;
@@ -271,6 +292,40 @@ private:
     SecureChannel m_crypto;
     bool m_relayRegistered = false;
     Uint64 m_lastRegister = 0;
+};
+
+// Un salon trouvé sur le réseau local (même box, même PC, Radmin...).
+struct LanSalon {
+    std::string name;
+    std::string code;  // le code d'invitation, pour le rejoindre
+    std::string game;  // le jeu choisi (vide : pas encore)
+    std::string host;  // le pseudo de l'hôte
+    int players = 0;
+    bool password = false;
+    Uint64 seen = 0;   // dernière réponse (SDL_GetTicks)
+};
+
+// LanFinder : trouve tout seul les salons du réseau local, sans code.
+// Toutes les 1,5 s, une question ("Discover") part en diffusion vers les
+// ports où un hôte écoute ; chaque hôte répond ("Beacon") avec le nom de
+// son salon et son code. Rien ne sort du réseau local.
+class LanFinder {
+public:
+    LanFinder();
+    ~LanFinder();
+    LanFinder(const LanFinder&) = delete;
+    LanFinder& operator=(const LanFinder&) = delete;
+
+    void start();
+    void stop();
+    bool running() const;
+    void update(); // à chaque image, tant qu'on cherche
+    const std::vector<LanSalon>& salons() const { return m_salons; }
+
+private:
+    std::unique_ptr<UdpSocket> m_socket;
+    std::vector<LanSalon> m_salons;
+    Uint64 m_lastProbe = 0;
 };
 
 } // namespace net

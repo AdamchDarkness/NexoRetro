@@ -634,6 +634,71 @@ std::vector<Input::DeviceInfo> Input::devices() const
     return list;
 }
 
+namespace {
+PadStyle styleOf(SDL_Gamepad* pad)
+{
+    if (!pad)
+        return PadStyle::Xbox;
+    switch (SDL_GetGamepadType(pad)) {
+    case SDL_GAMEPAD_TYPE_PS3:
+    case SDL_GAMEPAD_TYPE_PS4:
+    case SDL_GAMEPAD_TYPE_PS5: return PadStyle::PlayStation;
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO:
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT:
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR: return PadStyle::Nintendo;
+    default: return PadStyle::Xbox;
+    }
+}
+} // namespace
+
+PadStyle Input::padStyle() const
+{
+    for (const Device& d : m_devices)
+        if (d.pad)
+            return styleOf(d.pad);
+    return PadStyle::Xbox;
+}
+
+Input::PadSnapshot Input::snapshot(int device) const
+{
+    PadSnapshot s;
+    if (device < 0 || device >= static_cast<int>(m_devices.size()))
+        return s;
+    const Device& d = m_devices[device];
+    s.connected = true;
+    s.known = d.pad != nullptr;
+    s.name = d.name;
+    s.style = styleOf(d.pad);
+    if (d.pad) {
+        for (int b = 0; b < SDL_GAMEPAD_BUTTON_COUNT; ++b)
+            s.buttons[b] = SDL_GetGamepadButton(d.pad, static_cast<SDL_GamepadButton>(b));
+        for (int a = 0; a < SDL_GAMEPAD_AXIS_COUNT; ++a)
+            s.axes[a] = SDL_GetGamepadAxis(d.pad, static_cast<SDL_GamepadAxis>(a)) / 32767.0f;
+        int percent = -1;
+        const SDL_PowerState power = SDL_GetGamepadPowerInfo(d.pad, &percent);
+        s.battery = power == SDL_POWERSTATE_ON_BATTERY ? percent : -1;
+        const SDL_PropertiesID props = SDL_GetGamepadProperties(d.pad);
+        s.canRumble = SDL_GetBooleanProperty(props, SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN, false);
+    } else if (d.joy) {
+        // Manette générique : ses premiers boutons à la place des boutons
+        // de face, et ses deux premiers axes pour le stick gauche.
+        const int count = std::min(SDL_GetNumJoystickButtons(d.joy), static_cast<int>(SDL_GAMEPAD_BUTTON_COUNT));
+        for (int b = 0; b < count; ++b)
+            s.buttons[b] = SDL_GetJoystickButton(d.joy, b);
+        const int axes = std::min(SDL_GetNumJoystickAxes(d.joy), static_cast<int>(SDL_GAMEPAD_AXIS_COUNT));
+        for (int a = 0; a < axes; ++a)
+            s.axes[a] = SDL_GetJoystickAxis(d.joy, a) / 32767.0f;
+    }
+    return s;
+}
+
+void Input::rumble(int device, int ms) const
+{
+    if (device >= 0 && device < static_cast<int>(m_devices.size()) && m_devices[device].pad)
+        SDL_RumbleGamepad(m_devices[device].pad, 0xC000, 0xC000, static_cast<Uint32>(ms));
+}
+
 std::vector<std::string> Input::gamepadNames() const
 {
     std::vector<std::string> names;

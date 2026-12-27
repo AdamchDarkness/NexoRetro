@@ -56,6 +56,130 @@ float segmentedWidth(std::initializer_list<const char*> labels)
     return w;
 }
 
+// Le test d'une manette : elle est dessinée, et chaque bouton s'allume quand
+// on l'appuie. Les sticks montrent leur position, les gâchettes leur course.
+// Pour vérifier une manette d'occasion, ou trouver un bouton qui colle.
+void drawPadTest(const Input& input, int device, float width)
+{
+    Input::PadSnapshot s = input.snapshot(device);
+    // Tests automatiques (pas de vraie manette) : une manette imaginaire.
+    if (const char* fake = SDL_getenv("EMU_TEST_PADTEST")) {
+        s.connected = true;
+        s.known = true;
+        s.name = "Manette de test";
+        s.style = fake[0] == 'p' ? PadStyle::PlayStation : fake[0] == 'n' ? PadStyle::Nintendo : PadStyle::Xbox;
+        s.buttons[SDL_GAMEPAD_BUTTON_SOUTH] = s.buttons[SDL_GAMEPAD_BUTTON_DPAD_LEFT] = true;
+        s.buttons[SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER] = true;
+        s.axes[SDL_GAMEPAD_AXIS_LEFTX] = -0.7f;
+        s.axes[SDL_GAMEPAD_AXIS_LEFTY] = 0.4f;
+        s.axes[SDL_GAMEPAD_AXIS_LEFT_TRIGGER] = 0.6f;
+        s.battery = 70;
+        s.canRumble = true;
+    }
+    if (!s.connected)
+        return;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 o = ImGui::GetCursorScreenPos();
+    const float h = px(262.0f);
+    draw::rect(dl, o, ImVec2(o.x + width, o.y + h), theme::SurfaceAlt, px(18.0f), theme::Hairline);
+    const ImU32 off = theme::Track;
+    const ImU32 on = theme::Accent;
+    auto lit = [&](int b) { return s.buttons[b] ? on : off; };
+
+    // Le corps de la manette, centré.
+    const float bodyW = std::min(width - px(40.0f), px(520.0f));
+    const float cx = o.x + width / 2;
+    const float top = o.y + px(54.0f);
+    const float left = cx - bodyW / 2;
+    const float right = cx + bodyW / 2;
+
+    // Gâchettes (L2/R2 : jauge de course) et boutons de tranche (L1/R1).
+    const bool ps = s.style == PadStyle::PlayStation;
+    const bool nin = s.style == PadStyle::Nintendo;
+    const char* names[4] = {ps ? "L2" : nin ? "ZL" : "LT", ps ? "R2" : nin ? "ZR" : "RT", ps ? "L1" : nin ? "L" : "LB",
+                            ps ? "R1" : nin ? "R" : "RB"};
+    const float trigW = px(90.0f);
+    const float trigH = px(14.0f);
+    for (int side = 0; side < 2; ++side) {
+        const float x = side == 0 ? left + px(30.0f) : right - px(30.0f) - trigW;
+        const float t = std::clamp(s.axes[side == 0 ? SDL_GAMEPAD_AXIS_LEFT_TRIGGER : SDL_GAMEPAD_AXIS_RIGHT_TRIGGER], 0.0f, 1.0f);
+        const ImVec2 a(x, o.y + px(14.0f));
+        draw::rect(dl, a, ImVec2(a.x + trigW, a.y + trigH), off, trigH / 2);
+        if (t > 0.02f)
+            draw::rect(dl, a, ImVec2(a.x + trigW * t, a.y + trigH), on, trigH / 2);
+        draw::text(dl, ImVec2(side == 0 ? a.x - px(26.0f) : a.x + trigW + px(6.0f), a.y - px(1.0f)), Weight::Bold, 11.0f,
+                   theme::Muted, names[side]);
+        const ImVec2 b(x, o.y + px(34.0f));
+        const int button = side == 0 ? SDL_GAMEPAD_BUTTON_LEFT_SHOULDER : SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER;
+        draw::rect(dl, b, ImVec2(b.x + trigW, b.y + px(14.0f)), lit(button), px(7.0f));
+        const ImVec2 ts = draw::measure(Weight::Bold, 10.0f, names[2 + side]);
+        draw::text(dl, ImVec2(b.x + (trigW - ts.x) / 2, b.y + (px(14.0f) - ts.y) / 2), Weight::Bold, 10.0f,
+                   s.buttons[button] ? theme::OnAccent : theme::Muted, names[2 + side]);
+    }
+
+    // Le corps.
+    draw::rect(dl, ImVec2(left, top), ImVec2(right, top + px(150.0f)), theme::Surface, px(60.0f), theme::Hairline);
+
+    // La croix, à gauche.
+    {
+        const ImVec2 c(left + px(78.0f), top + px(58.0f));
+        const float a = px(15.0f);
+        draw::rect(dl, ImVec2(c.x - a / 2, c.y - a * 1.5f), ImVec2(c.x + a / 2, c.y - a / 2), lit(SDL_GAMEPAD_BUTTON_DPAD_UP), px(3.0f));
+        draw::rect(dl, ImVec2(c.x - a / 2, c.y + a / 2), ImVec2(c.x + a / 2, c.y + a * 1.5f), lit(SDL_GAMEPAD_BUTTON_DPAD_DOWN), px(3.0f));
+        draw::rect(dl, ImVec2(c.x - a * 1.5f, c.y - a / 2), ImVec2(c.x - a / 2, c.y + a / 2), lit(SDL_GAMEPAD_BUTTON_DPAD_LEFT), px(3.0f));
+        draw::rect(dl, ImVec2(c.x + a / 2, c.y - a / 2), ImVec2(c.x + a * 1.5f, c.y + a / 2), lit(SDL_GAMEPAD_BUTTON_DPAD_RIGHT), px(3.0f));
+        draw::rect(dl, ImVec2(c.x - a / 2, c.y - a / 2), ImVec2(c.x + a / 2, c.y + a / 2), off, 0.0f);
+    }
+
+    // Les boutons de face, à droite, dessinés comme sur la vraie manette.
+    {
+        const ImVec2 c(right - px(78.0f), top + px(58.0f));
+        const float g = px(28.0f);
+        const float d = px(21.0f);
+        padGlyph(dl, ImVec2(c.x - g / 2, c.y + d - g / 2), s.style, PadFace::South, g, s.buttons[SDL_GAMEPAD_BUTTON_SOUTH]);
+        padGlyph(dl, ImVec2(c.x + d - g / 2, c.y - g / 2), s.style, PadFace::East, g, s.buttons[SDL_GAMEPAD_BUTTON_EAST]);
+        padGlyph(dl, ImVec2(c.x - d - g / 2, c.y - g / 2), s.style, PadFace::West, g, s.buttons[SDL_GAMEPAD_BUTTON_WEST]);
+        padGlyph(dl, ImVec2(c.x - g / 2, c.y - d - g / 2), s.style, PadFace::North, g, s.buttons[SDL_GAMEPAD_BUTTON_NORTH]);
+    }
+
+    // Select / central / Start, au milieu.
+    {
+        const float y = top + px(40.0f);
+        draw::rect(dl, ImVec2(cx - px(54.0f), y), ImVec2(cx - px(30.0f), y + px(10.0f)), lit(SDL_GAMEPAD_BUTTON_BACK), px(5.0f));
+        draw::rect(dl, ImVec2(cx + px(30.0f), y), ImVec2(cx + px(54.0f), y + px(10.0f)), lit(SDL_GAMEPAD_BUTTON_START), px(5.0f));
+        dl->AddCircleFilled(ImVec2(cx, y + px(5.0f)), px(11.0f), lit(SDL_GAMEPAD_BUTTON_GUIDE));
+    }
+
+    // Les deux sticks : leur cercle, et un point à leur position.
+    for (int side = 0; side < 2; ++side) {
+        const ImVec2 c(cx + (side == 0 ? -px(64.0f) : px(64.0f)), top + px(104.0f));
+        const float r = px(26.0f);
+        const int click = side == 0 ? SDL_GAMEPAD_BUTTON_LEFT_STICK : SDL_GAMEPAD_BUTTON_RIGHT_STICK;
+        dl->AddCircleFilled(c, r, s.buttons[click] ? theme::AccentSoft : theme::NeutralSoft);
+        dl->AddCircle(c, r, s.buttons[click] ? on : theme::Hairline, 0, px(2.0f));
+        const float ax = std::clamp(s.axes[side == 0 ? SDL_GAMEPAD_AXIS_LEFTX : SDL_GAMEPAD_AXIS_RIGHTX], -1.0f, 1.0f);
+        const float ay = std::clamp(s.axes[side == 0 ? SDL_GAMEPAD_AXIS_LEFTY : SDL_GAMEPAD_AXIS_RIGHTY], -1.0f, 1.0f);
+        const bool moved = ax * ax + ay * ay > 0.04f;
+        dl->AddCircleFilled(ImVec2(c.x + ax * (r - px(9.0f)), c.y + ay * (r - px(9.0f))), px(9.0f), moved ? on : theme::Dashed);
+    }
+
+    // En bas à gauche : la batterie ; à droite : le test de vibration.
+    std::string info = s.battery >= 0 ? std::to_string(s.battery) + " %" : std::string(lang::tr("Sur secteur ou batterie inconnue"));
+    if (s.battery >= 0)
+        info = std::string(lang::tr("Batterie")) + " " + info;
+    draw::text(dl, ImVec2(o.x + px(18.0f), o.y + h - px(30.0f)), Weight::SemiBold, 12.0f, theme::Muted, info);
+    if (!s.known)
+        draw::text(dl, ImVec2(o.x + px(18.0f), o.y + h - px(48.0f)), Weight::SemiBold, 12.0f, theme::Warning,
+                   "Manette générique : boutons dans l'ordre de ses numéros");
+    ImGui::SetCursorScreenPos(ImVec2(o.x + width - px(150.0f), o.y + h - px(44.0f)));
+    ImGui::BeginDisabled(!s.canRumble);
+    if (button("Vibrer", {.style = ButtonStyle::Outline, .height = 32.0f, .width = 132.0f, .fontSize = 12.0f}))
+        input.rumble(device, 400);
+    ImGui::EndDisabled();
+    ImGui::SetCursorScreenPos(ImVec2(o.x, o.y + h + px(10.0f)));
+    ImGui::Dummy(ImVec2(width, 0.0f));
+}
+
 } // namespace
 
 void SettingsScreen::drawControls(UiContext& ctx, float width)
@@ -94,6 +218,13 @@ void SettingsScreen::drawControls(UiContext& ctx, float width)
         pill("Manette générique : vérifiez ses touches ci-dessous", Tone::Warning);
     }
     space(8.0f);
+
+    // --- Manette choisie : son test (chaque bouton s'allume quand on l'appuie).
+    if (m_device >= 0 || SDL_getenv("EMU_TEST_PADTEST")) {
+        text("Tester la manette", 13.0f, Weight::Bold, theme::Muted);
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() - px(2.0f));
+        drawPadTest(input, m_device, width);
+    }
 
     // --- Manette choisie : dispositions toutes prêtes (stick arcade...).
     if (m_device >= 0) {
@@ -1470,6 +1601,14 @@ void SettingsScreen::draw(UiContext& ctx)
                 s.fastForwardSpeed = values[speed];
                 changed = true;
             }
+        }
+        {
+            static const char* const frames[] = {"Non", "1 image", "2 images", "3 images"};
+            changed |= settingRow("Run-ahead (moins de latence)",
+                                  "Calcule le jeu en avance pour que vos touches agissent plus vite. Demande plus de "
+                                  "puissance ; coupé tout seul si le PC ne suit pas (pas en ligne)",
+                                  w, segmentedWidth({"Non", "1 image", "2 images", "3 images"}),
+                                  [&] { return segmented("##runahead", frames, &s.runAhead); });
         }
         changed |= settingRow("Retour en arrière",
                               "Maintenir Retour arrière, ou Select + L à la manette (pas en ligne ni pour PS2, GameCube, Wii)", w,

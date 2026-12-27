@@ -34,6 +34,7 @@ struct NavItem {
 constexpr NavItem kNav[] = {{"Accueil", Screen::Home, draw::Icon::Home},
                             {"Bibliothèque", Screen::Library, draw::Icon::Grid},
                             {"Amis", Screen::Friends, draw::Icon::Users},
+                            {"Récap", Screen::Recap, draw::Icon::Chart},
                             {"Speedrun", Screen::Speedrun, draw::Icon::Timer},
                             {"BIOS", Screen::Bios, draw::Icon::Chip},
                             {"Paramètres", Screen::Settings, draw::Icon::Sliders}};
@@ -115,6 +116,7 @@ void Shell::draw(UiContext& ctx)
     case Screen::Friends: m_friends.draw(ctx); break;
     case Screen::Settings: m_settings.draw(ctx); break;
     case Screen::Speedrun: m_speedrun.draw(ctx); break;
+    case Screen::Recap: m_recap.draw(ctx); break;
     }
     ImGui::EndChild();
 

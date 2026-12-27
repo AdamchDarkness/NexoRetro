@@ -54,6 +54,7 @@ ui::Screen screenFromName(const std::string& name)
     if (name == "bios") return ui::Screen::Bios;
     if (name == "friends") return ui::Screen::Friends;
     if (name == "speedrun") return ui::Screen::Speedrun;
+    if (name == "recap") return ui::Screen::Recap;
     if (name == "settings") return ui::Screen::Settings;
     return ui::Screen::Home;
 }
@@ -308,6 +309,7 @@ bool App::init()
     // Les sons de l'interface, calculés une fois pour toutes.
     sounds::init();
     m_input.load(dir("input.ini"));
+    m_touchPad.load(dir("touchpad.ini"));
     m_input.setSource(m_options.inputSource, m_options.inputPad);
     m_netplay.setSimulatedLatency(m_options.simulatedLatencyMs);
     // Tests : EMU_NET_LOSS=10 (% de paquets perdus), EMU_NET_JITTER=30 (± ms).
@@ -369,6 +371,8 @@ bool App::init()
     }
     rescan();
     m_nav.screen = screenFromName(m_options.startScreen);
+    if (!m_options.link.empty())
+        openLink(m_options.link);
     if (m_options.startScreen == "pad1") {
         m_nav.screen = ui::Screen::Settings;
         m_nav.settingsTab = 2;
@@ -521,6 +525,10 @@ bool App::init()
         m_nav.screen = ui::Screen::Library;
         m_nav.openViews = true;
     }
+    if (m_options.startScreen == "collection") {
+        m_nav.screen = ui::Screen::Library;
+        m_nav.openCollection = true;
+    }
     if (m_options.startScreen == "filters") {
         m_nav.screen = ui::Screen::Library;
         m_nav.openFilters = true;
@@ -664,13 +672,22 @@ int App::run()
                                                                              m_gameLoops % SDL_atoi(slow) == 0)
                         if (const char* comma = SDL_strchr(slow, ','))
                             SDL_Delay(static_cast<Uint32>(SDL_atoi(comma + 1)));
-                    m_core->runFrame();
+                    if (wantFast || cable)
+                        m_core->runFrame();
+                    else
+                        runGameFrame();
                     m_achievements.doFrame();
                     // Reprise d'une partie : l'état est rechargé après quelques images
                     // (le temps que le core ait vraiment démarré sa machine).
                     if (!m_pendingState.empty() && ++m_framesSinceLaunch >= 3)
                         applyPendingState();
                     // Tests : --menu (et --controls) ouvrent le menu après 60 images.
+                    // EMU_TEST_TOUCHEDIT (tests) : l'éditeur de la manette tactile après 60 images.
+                    if (SDL_getenv("EMU_TEST_TOUCHEDIT") && m_emuFrames == 60) {
+                        setMenuOpen(true);
+                        m_touchEditing = true;
+                        m_touchPad.beginEdit(m_settings.touchOpacity);
+                    }
                     if (m_options.openMenu && ++m_testMenuFrames == 60) {
                         setMenuOpen(true);
                         m_controlsOpen = m_options.openControls;
@@ -934,7 +951,13 @@ void App::drawUi()
             drawOnlineStats();
         if (m_timeMode == TimeMode::Rewinding || m_timeMode == TimeMode::RewindEnd)
             drawRewindTimeline();
-        if (m_menuOpen && m_controlsOpen) {
+        if (m_menuOpen && m_touchEditing) {
+            // La disposition de la manette tactile (le jeu reste en pause).
+            int w = 0, h = 0;
+            SDL_GetWindowSize(m_video.window(), &w, &h);
+            if (!m_touchPad.drawEditor(static_cast<float>(w), static_cast<float>(h)))
+                m_touchEditing = false;
+        } else if (m_menuOpen && m_controlsOpen) {
             drawControlsScreen();
         } else if (m_menuOpen && m_slotsOpen) {
             drawSlotsScreen();
@@ -945,7 +968,8 @@ void App::drawUi()
         {
             bool volumeChanged = false;
                 const ui::OnlineMenu online{m_netplay.active() || m_link.active(), m_settings.voiceMode != 0,
-                                        m_voice.selfMuted(), m_settings.netStats, m_achievements.active()};
+                                        m_voice.selfMuted(), m_settings.netStats, m_achievements.active(),
+                                        touchPadVisible()};
             handlePauseAction(m_pauseMenu.draw(m_gameTitle, m_systemName, m_settings.volume, volumeChanged, online));
             if (volumeChanged) {
                 m_audio.setVolume(m_settings.volume);
@@ -992,11 +1016,13 @@ void App::updateNetwork()
         case Type::GameChanged:
             m_online.chat.push_back({"", e.text, false});
             m_ui.notify(e.text);
+            if (e.type == Type::MemberJoined)
+                m_netplay.onMemberJoined(m_session, e.from); // spectateur, ou joueur qui revient
             break;
         case Type::MemberLeft:
             m_online.chat.push_back({"", e.text, false});
             m_ui.notify(e.text);
-            m_netplay.onMemberLeft(m_session, e.text); // la partie s'arrête pour tous
+            m_netplay.onMemberLeft(m_session, e.from, e.text); // un joueur : la partie l'attend
             m_link.onMemberLeft(m_session, e.text);
             break;
         case Type::Closed:
@@ -1210,6 +1236,29 @@ Input::PadState App::scriptedInput() const
     return pad;
 }
 
+std::string App::coreStamp(const Game& game) const
+{
+    // "nom du core:taille du fichier" : deux versions différentes d'un core
+    // n'ont presque jamais exactement la même taille.
+    if (!m_library.hasCore(game))
+        return {};
+    std::error_code ec;
+    const uintmax_t size = fs::file_size(m_library.corePath(game), ec);
+    return m_library.coreFileFor(game) + ":" + (ec ? std::string("?") : std::to_string(size));
+}
+
+net::GameStatus App::readyStatus(const Game& game, const net::SalonGame& wanted) const
+{
+    // Le bon fichier de jeu : reste à avoir le même émulateur que l'hôte.
+    if (game.system->external())
+        return net::GameStatus::Ready; // (émulateur externe : pas de jeu en ligne intégré)
+    if (!m_library.hasCore(game))
+        return net::GameStatus::CoreMissing;
+    if (!wanted.core.empty() && wanted.core != coreStamp(game))
+        return net::GameStatus::CoreDiffers;
+    return net::GameStatus::Ready;
+}
+
 void App::updateSalonGame()
 {
     using net::GameStatus;
@@ -1225,7 +1274,7 @@ void App::updateSalonGame()
             // le salon part donc d'office sur "chacun sa console". L'hôte peut
             // revenir à "même console" (pour jouer ensemble à un jeu solo).
             const bool link = net::LinkPlay::consoleLink(game->system->id) != nullptr;
-            m_session.selectGame({*hash, game->size, game->system->id, game->title, link});
+            m_session.selectGame({*hash, game->size, game->system->id, game->title, link, coreStamp(*game)});
             m_online.picking.clear();
         }
     }
@@ -1255,11 +1304,18 @@ void App::updateSalonGame()
         if (!chosen && count == 1)
             chosen = only;
         m_online.match = chosen ? chosen->path : fs::path();
-        m_session.setLocalStatus(chosen ? GameStatus::Ready : GameStatus::Missing);
+        m_session.setLocalStatus(chosen ? readyStatus(*chosen, *wanted) : GameStatus::Missing);
         return;
     }
-    if (m_session.localStatus() == GameStatus::Ready || m_session.localStatus() == GameStatus::Missing ||
-        m_session.localStatus() == GameStatus::Different)
+    // Le bon fichier trouvé : on revérifie l'émulateur à chaque image (il
+    // vient peut-être d'être installé ou mis à jour pendant qu'on attend).
+    if (m_session.localStatus() == GameStatus::Ready || m_session.localStatus() == GameStatus::CoreMissing ||
+        m_session.localStatus() == GameStatus::CoreDiffers) {
+        if (const Game* g = m_online.match.empty() ? nullptr : m_library.find(m_online.match))
+            m_session.setLocalStatus(readyStatus(*g, *wanted));
+        return;
+    }
+    if (m_session.localStatus() == GameStatus::Missing || m_session.localStatus() == GameStatus::Different)
         return; // déjà vérifié (revérifié si l'hôte change de jeu)
 
     // On ne calcule l'empreinte que des fichiers de la même console ET de
@@ -1276,7 +1332,7 @@ void App::updateSalonGame()
         if (const std::optional<uint64_t> hash = m_hasher.request(g.path)) {
             if (*hash == wanted->hash) {
                 m_online.match = g.path;
-                m_session.setLocalStatus(GameStatus::Ready);
+                m_session.setLocalStatus(readyStatus(g, *wanted));
                 return;
             }
         } else {
@@ -1289,10 +1345,37 @@ void App::updateSalonGame()
         m_session.setLocalStatus(sameTitle ? GameStatus::Different : GameStatus::Missing);
 }
 
+void App::openLink(const std::string& link)
+{
+    // nexoretro://join?code=EMU-XXXX-... : le QR code d'un salon.
+    const std::string prefix = "nexoretro://join?code=";
+    if (link.rfind(prefix, 0) != 0) {
+        SDL_Log("Lien inconnu : %s", link.c_str());
+        return;
+    }
+    std::string code = link.substr(prefix.size());
+    if (const size_t end = code.find_first_of("&#"); end != std::string::npos)
+        code.resize(end);
+    if (code.empty() || code.size() > 180)
+        return;
+    SDL_Log("Invitation reçue par un lien : %s", code.c_str());
+    if (m_mode == Mode::Playing) {
+        m_ui.notify("Invitation à un salon reçue : quittez le jeu pour le rejoindre");
+    }
+    m_nav.joinCode = code;
+    m_nav.go(ui::Screen::Friends);
+}
+
 void App::updateServices()
 {
     if (std::optional<std::string> done = m_portableCopy.takeResult())
         m_ui.notify(*done);
+#ifdef __ANDROID__
+    // Un QR code scanné (lien nexoretro://) pendant que l'appli tourne.
+    if (++m_linkPoll % 30 == 0)
+        if (const std::string link = android::takeLink(); !link.empty())
+            openLink(link);
+#endif
     // Chat vocal. La touche "appuyer pour parler" ne compte pas pendant la
     // saisie d'un texte (un message du salon qui contient un "t"...).
     const bool* keys = SDL_GetKeyboardState(nullptr);
@@ -1464,9 +1547,26 @@ void App::updateNetTest(const net::Session::Event* event)
             m_video.requestScreenshot(m_options.exitScreenshot);
             SDL_Log("TEST NETPLAY : capture à l'image %u", m_netplay.frame());
         }
-        if (join && m_netTestStarted && !m_options.netTestLink && !m_netplay.active() && !m_netTestQuitAt) {
-            SDL_Log("TEST NETPLAY : invité, partie terminée, %d retours en arrière (le plus profond : %d images)",
-                    m_netplay.rollbacks(), m_netplay.deepestRollback());
+        // EMU_NET_TEST_CUT=n (tests) : le réseau de cet invité est coupé 12 s à
+        // l'image n ; il doit se reconnecter et reprendre la partie.
+        if (const char* cut = SDL_getenv("EMU_NET_TEST_CUT"); cut && join && !m_netTestCut && m_netplay.running() &&
+                                                               m_netplay.frame() >= static_cast<uint32_t>(SDL_atoi(cut))) {
+            SDL_Log("TEST NETPLAY : coupure du réseau de 12 s à l'image %u", m_netplay.frame());
+            m_session.simulateCut(12000);
+            m_netTestCut = true;
+        }
+        if (m_netTestCut && !m_netTestResumed && m_netplay.running() && m_session.state() == net::Session::State::InSalon &&
+            !m_session.rejoining() && m_netplay.frame() > 30 && m_netplay.resyncs() == 0 && m_netTestCutRelaunch) {
+            SDL_Log("TEST NETPLAY : invité reconnecté, la partie a repris");
+            m_netTestResumed = true;
+        }
+        if (m_netTestCut && !m_netplay.active())
+            m_netTestCutRelaunch = true; // (la partie s'est arrêtée chez nous pendant la coupure)
+        const bool waitingForReturn = m_netTestCut && !m_netTestResumed;
+        if (join && m_netTestStarted && !m_options.netTestLink && !m_netplay.active() && !m_netTestQuitAt && !waitingForReturn) {
+            SDL_Log("TEST NETPLAY : invité%s, partie terminée, %d retours en arrière (le plus profond : %d images)",
+                    m_netplay.spectators().empty() ? "" : " (partie avec spectateurs)", m_netplay.rollbacks(),
+                    m_netplay.deepestRollback());
             m_netTestQuitAt = now + 500;
         }
     }
@@ -1565,7 +1665,7 @@ void App::updateNetTest(const net::Session::Event* event)
         }
         if (event && event->type == Type::Joined)
             m_session.sendChat("bonjour");
-        if (event && event->type == Type::Closed) {
+        if (event && event->type == Type::Closed && !m_session.rejoining()) {
             SDL_Log("TEST RÉSEAU : refusé ou fermé : %s", event->text.c_str());
             m_netTestQuitAt = now + 200;
         }
@@ -1600,7 +1700,11 @@ void App::drawNetplayOverlay()
     // En haut à droite : "En ligne · Joueur 2 · rollback 6" (ou "délai 4").
     const std::string mode = m_netplay.rollbackFrames() > 0 ? "rollback " + std::to_string(m_netplay.rollbackFrames())
                                                             : "délai " + std::to_string(m_netplay.delay());
-    const std::string badge = "En ligne · Joueur " + std::to_string(m_netplay.localPort() + 1) + " · " + mode;
+    std::string badge = "En ligne · Joueur " + std::to_string(m_netplay.localPort() + 1) + " · " + mode;
+    if (m_netplay.spectating())
+        badge = "En ligne · Spectateur";
+    else if (!m_netplay.spectators().empty())
+        badge += " · " + std::to_string(m_netplay.spectators().size()) + " spectateur(s)";
     const ImVec2 bs = draw::measure(theme::Weight::Bold, 13.0f, badge);
     const ImVec2 bmin(vp->Pos.x + vp->Size.x - bs.x - px(48.0f), vp->Pos.y + px(16.0f));
     draw::rect(dl, bmin, ImVec2(bmin.x + bs.x + px(32.0f), bmin.y + px(30.0f)), theme::withAlpha(theme::Ink, 190), px(15.0f));
@@ -1878,6 +1982,7 @@ bool App::launch(const fs::path& corePath, const fs::path& romPath, const fs::pa
         m_remapKey = "wii:" + wanted; // chaque manette Wii a ses propres commandes
     } else {
         m_remapKey = game ? std::string(game->system->id) : toUtf8(corePath.stem());
+    m_touchPad.setSystem(game ? std::string(game->system->id) : std::string());
     }
     // Les commandes propres à cette console (menu pause > Commandes de la console).
     m_input.setRemap(m_remaps.get(m_remapKey));
@@ -1885,6 +1990,9 @@ bool App::launch(const fs::path& corePath, const fs::path& romPath, const fs::pa
     m_rewind.reset();
     clearRewindThumbnails();
     m_rewindUsable = true;
+    m_runAheadUsable = true;
+    m_runAheadCost = 0.0;
+    m_runAheadState.clear();
     m_rewindInterval = 1;
     m_rewindCostMs = 0.0;
     m_rewindTick = 0;
@@ -1992,6 +2100,7 @@ void App::closeGame()
         GameRecord& record = m_userData.record(m_romPath);
         record.lastPlayed = now();
         record.playSeconds += now() - m_playStart;
+        m_userData.addSession(m_romPath, m_playStart, now() - m_playStart);
         m_userData.save();
     }
     clearRewindThumbnails();
@@ -2148,6 +2257,7 @@ void App::updateExternal()
             if (m_pcSeen) {
                 GameRecord& record = m_userData.record(m_pcGame);
                 record.playSeconds += now() - m_pcStart;
+                m_userData.addSession(m_pcGame, m_pcStart, now() - m_pcStart);
                 record.lastPlayed = now();
                 m_userData.save();
             }
@@ -2194,6 +2304,7 @@ void App::updateExternal()
         return;
     GameRecord& record = m_userData.record(m_externalGame);
     record.playSeconds += now() - m_externalStart;
+    m_userData.addSession(m_externalGame, m_externalStart, now() - m_externalStart);
     record.lastPlayed = now();
     m_userData.save();
     m_external.reset();
@@ -2206,6 +2317,7 @@ void App::setMenuOpen(bool open)
     m_menuOpen = open;
     m_controlsOpen = false;
     m_slotsOpen = false;
+    m_touchEditing = false;
     m_audio.setPaused(open && !m_netplay.active()); // en ligne, le jeu continue
     if (open)
         m_pauseMenu.open();
@@ -2274,6 +2386,10 @@ void App::handlePauseAction(ui::PauseAction action)
     case PauseAction::Controls: m_controlsOpen = true; break;
     case PauseAction::Slots: m_slotsOpen = true; break;
     case PauseAction::Achievements: m_achievementsOpen = true; break;
+    case PauseAction::TouchLayout:
+        m_touchEditing = true;
+        m_touchPad.beginEdit(m_settings.touchOpacity);
+        break;
     case PauseAction::SaveState: saveState(); break;
     case PauseAction::LoadState: loadState(); setMenuOpen(false); break;
     case PauseAction::Reset:
@@ -2297,6 +2413,64 @@ void App::handlePauseAction(ui::PauseAction action)
         m_settings.netStats = !m_settings.netStats;
         m_settings.save(dir("settings.ini"));
         break;
+    }
+}
+
+void App::runGameFrame()
+{
+    const int ahead = m_settings.runAhead;
+    // Pas de run-ahead : en ligne (le rollback s'en charge), pendant la
+    // reprise d'une partie, ou si les états du core ne le permettent pas.
+    if (ahead <= 0 || !m_runAheadUsable || m_netplay.active() || !m_pendingState.empty() || !m_core->canSerialize()) {
+        m_core->runFrame();
+        return;
+    }
+    // Les consoles aux états très lourds (PS2, GameCube : des dizaines de
+    // Mo à chaque image) ou peu fiables : sans run-ahead.
+    if (m_core->stateSize() > 8u * 1024 * 1024 || !m_core->rollbackSafe()) {
+        m_runAheadUsable = false;
+        SDL_Log("Run-ahead : indisponible pour ce jeu (états %s)", m_core->rollbackSafe() ? "trop lourds" : "peu fiables");
+        m_core->runFrame();
+        return;
+    }
+    if (m_runAheadState.empty())
+        SDL_Log("Run-ahead : %d image%s d'avance (états de %zu Ko)", ahead, ahead > 1 ? "s" : "", m_core->stateSize() / 1024);
+    const Uint64 start = SDL_GetPerformanceCounter();
+    // 1. L'image vraie : avec le son (c'est lui qu'on entend), sans l'image.
+    m_core->setSkipAudioVideo(true);
+    m_core->runFrame();
+    m_core->setSkipAudioVideo(false);
+    // 2. On photographie ce moment...
+    if (!m_core->serialize(m_runAheadState)) {
+        m_runAheadUsable = false;
+        return;
+    }
+    // 3. ... on calcule l'avance, sans le son, avec les mêmes touches (le
+    // joueur les tient sûrement encore) ; seule la dernière image est affichée.
+    m_audio.setMuted(true);
+    for (int i = 0; i < ahead; ++i) {
+        m_core->setSkipAudioVideo(i + 1 < ahead);
+        m_core->runFrame();
+    }
+    m_core->setSkipAudioVideo(false);
+    m_audio.setMuted(false);
+    // 4. ... et on revient à l'image vraie.
+    if (!m_core->unserialize(m_runAheadState)) {
+        m_runAheadUsable = false;
+        SDL_Log("Run-ahead : rechargement impossible, coupé pour ce jeu");
+        return;
+    }
+    // Trop lent ? Au-delà de ~85 % d'une image à 60 Hz en moyenne, le jeu
+    // ralentirait : on coupe le run-ahead pour ce jeu, et on prévient.
+    const double ms = static_cast<double>(SDL_GetPerformanceCounter() - start) * 1000.0 /
+                      static_cast<double>(SDL_GetPerformanceFrequency());
+    m_runAheadCost = m_runAheadCost == 0.0 ? ms : m_runAheadCost * 0.97 + ms * 0.03;
+    if (m_emuFrames % 600 == 0)
+        SDL_Log("Run-ahead : %.2f ms par image en moyenne", m_runAheadCost);
+    if (m_emuFrames > 120 && m_runAheadCost > 14.0) {
+        m_runAheadUsable = false;
+        SDL_Log("Run-ahead : %.1f ms par image, trop lent : coupé pour ce jeu", m_runAheadCost);
+        m_ui.notify("Run-ahead coupé pour ce jeu : le PC ne suit pas");
     }
 }
 

@@ -44,7 +44,7 @@
 
 namespace ui {
 
-enum class Screen { Home, Library, Game, AddGames, Bios, Friends, Settings, Speedrun };
+enum class Screen { Home, Library, Game, AddGames, Bios, Friends, Settings, Speedrun, Recap };
 
 // Où l'on se trouve dans l'application.
 struct Navigation {
@@ -64,8 +64,10 @@ struct Navigation {
     bool bigPicture = false;        // mode Big Picture (plein écran, à la manette)
     bool speedrunLaunch = false;    // le prochain jeu lancé l'est depuis l'écran Speedrun (chrono affiché)
     bool openFilters = false;       // bibliothèque : ouvrir la fenêtre des filtres (tests)
+    bool openCollection = false; // tests : la fenêtre « Nouvelle collection »
     bool openViews = false;         // bibliothèque : ouvrir le menu « Vue » (tests)
     bool testShortcuts = false;     // fiche du jeu : créer ses raccourcis tout de suite (tests)
+    std::string joinCode;           // rejoindre ce salon (lien nexoretro:// d'un QR code)
 
     void go(Screen s) { screen = s; }
     void openGame(const Game& g) { screen = Screen::Game; game = g.path; }
@@ -223,6 +225,17 @@ private:
     int m_hero = 0; // le jeu affiché dans le bandeau « Continuer à jouer »
 };
 
+// Récap : le bilan d'un mois ou d'une année de jeu.
+class RecapScreen {
+public:
+    void draw(UiContext& ctx);
+
+private:
+    int m_mode = 0;  // 0 = mois, 1 = année
+    int m_year = 0;  // 0 = pas encore choisi (le mois en cours)
+    int m_month = 0; // 0 = janvier
+};
+
 class LibraryScreen {
 public:
     void draw(UiContext& ctx);
@@ -240,6 +253,14 @@ private:
                           const std::set<int>& decades, ImVec2 topRight);
     bool removablePill(const std::string& label);
     void resetFilters();
+    // Collections intelligentes : la fenêtre pour en créer ou en modifier une
+    // (index -1 = nouvelle).
+    void editCollection(UiContext& ctx, int index);
+    void drawCollectionEditor(UiContext& ctx, const std::set<std::string>& genres);
+    bool m_openCollection = false;
+    int m_editCollection = -1;
+    SmartCollection m_draft;
+    char m_collectionName[64] = "";
 
     std::string m_filter = "all"; // "all", "fav", "recent" ou l'id d'une console
     char m_search[128] = "";
@@ -287,6 +308,10 @@ private:
     bool m_openRename = false;
     bool m_focusRename = false;
     char m_renameBuffer[128] = "";
+    // Mon suivi : la note pour moi en cours de saisie.
+    std::filesystem::path m_noteOf;
+    char m_noteBuffer[256] = "";
+    bool m_noteDirty = false;
 };
 
 class AddGamesScreen {
@@ -331,6 +356,7 @@ private:
     void drawHelp(UiContext& ctx, float width);
     void drawConnectionTest(UiContext& ctx, float width, float height);
     net::ConnectionTest m_test; // "Tester ma connexion"
+    net::LanFinder m_lan;       // salons du réseau local, trouvés sans code
     char m_salonName[48] = "";
     char m_hostPassword[48] = "";
     char m_code[192] = "";         // code du salon à rejoindre (un code par relais est plus long)
@@ -344,6 +370,7 @@ private:
     bool m_pickOwn = false;        // câble link : choisir SON jeu (et non celui du salon)
     bool m_pickNight = false;      // soirée jeu : composer la liste (plusieurs jeux)
     bool m_showFullCode = false;   // hôte : afficher aussi le code complet
+    bool m_showQr = false;         // hôte : le code en QR (pour un téléphone)
     size_t m_chatSeen = 0;         // pour défiler vers le bas à chaque nouveau message
 };
 
@@ -454,6 +481,7 @@ private:
     FriendsScreen m_friends;
     SettingsScreen m_settings;
     SpeedrunScreen m_speedrun;
+    RecapScreen m_recap;
     WelcomeScreen m_welcome;
     BigPictureScreen m_bigPicture;
 };

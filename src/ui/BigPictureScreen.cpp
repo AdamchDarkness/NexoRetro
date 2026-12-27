@@ -46,27 +46,32 @@ bool pressed(std::initializer_list<ImGuiKey> keys, bool repeat = false)
     return false;
 }
 
-// Un bouton de manette dessiné façon Xbox : rond de couleur et sa lettre,
-// ou pilule "LB / RB". Renvoie la largeur occupée.
+// La marque de la manette branchée (lue à chaque image) : les boutons sont
+// dessinés comme sur elle (A vert Xbox, Croix PlayStation, B Nintendo).
+PadStyle g_padStyle = PadStyle::Xbox;
+
+// Un bouton de manette : "A", "B", "X", "Y" désignent les boutons par leur
+// POSITION sur une manette Xbox (bas, droite, gauche, haut), redessinés
+// selon la vraie manette ; ou pilule "LB / RB". Renvoie la largeur occupée.
 float buttonGlyph(ImDrawList* dl, ImVec2 pos, const char* name, float height)
 {
     const std::string label(name);
     if (label.size() == 1) {
-        ImU32 color = theme::rgb(0x3BA55D); // A : vert
-        if (label == "B") color = theme::rgb(0xE5484D);
-        if (label == "X") color = theme::rgb(0x2F7BF5);
-        if (label == "Y") color = theme::rgb(0xF5B800);
-        const float r = height / 2;
-        dl->AddCircleFilled(ImVec2(pos.x + r, pos.y + r), r, color);
-        const ImVec2 ts = draw::measure(Weight::ExtraBold, 14.0f, label);
-        draw::text(dl, ImVec2(pos.x + r - ts.x / 2, pos.y + r - ts.y / 2), Weight::ExtraBold, 14.0f, kWhite, label);
-        return height;
+        const PadFace face = label == "B" ? PadFace::East : label == "X" ? PadFace::West : label == "Y" ? PadFace::North
+                                                                                                         : PadFace::South;
+        return padGlyph(dl, pos, g_padStyle, face, height);
     }
-    const ImVec2 ts = draw::measure(Weight::ExtraBold, 12.0f, label);
+    // Les gâchettes du haut : LB/RB (Xbox), L1/R1 (PlayStation), L/R (Nintendo).
+    std::string shown = label;
+    if (label == "LB" || label == "RB")
+        shown = g_padStyle == PadStyle::PlayStation ? (label == "LB" ? "L1" : "R1")
+                : g_padStyle == PadStyle::Nintendo  ? (label == "LB" ? "L" : "R")
+                                                    : label;
+    const ImVec2 ts = draw::measure(Weight::ExtraBold, 12.0f, shown);
     const float w = ts.x + px(16.0f);
     draw::rect(dl, pos, ImVec2(pos.x + w, pos.y + height), theme::withAlpha(kWhite, 40), height / 2,
                theme::withAlpha(kWhite, 90));
-    draw::text(dl, ImVec2(pos.x + px(8.0f), pos.y + (height - ts.y) / 2), Weight::ExtraBold, 12.0f, kWhite, label);
+    draw::text(dl, ImVec2(pos.x + px(8.0f), pos.y + (height - ts.y) / 2), Weight::ExtraBold, 12.0f, kWhite, shown);
     return w;
 }
 
@@ -74,6 +79,7 @@ float buttonGlyph(ImDrawList* dl, ImVec2 pos, const char* name, float height)
 
 void BigPictureScreen::draw(UiContext& ctx)
 {
+    g_padStyle = ctx.input.padStyle();
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(vp->Pos);
     ImGui::SetNextWindowSize(vp->Size);
