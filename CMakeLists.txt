@@ -1,6 +1,12 @@
 cmake_minimum_required(VERSION 3.24)
 project(NexoRetro VERSION 0.10.0 LANGUAGES C CXX)
 
+# macOS : un peu d'Objective-C (SDL) et d'Objective-C++ (src/mac/Trash.mm),
+# les langages des bibliothèques d'Apple. À déclarer ici, avant tout le reste.
+if(APPLE)
+    enable_language(OBJC OBJCXX)
+endif()
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -246,7 +252,6 @@ elseif(APPLE)
     # macOS : même principe qu'Android, avec des équivalents propres au Mac
     # (src/mac/) : libcurl pour les téléchargements, CommonCrypto pour le
     # chiffrement, /usr/bin/tar pour les .zip, la Corbeille du Finder.
-    enable_language(OBJCXX) # Trash.mm : de l'Objective-C++ (appels aux classes d'Apple)
     list(REMOVE_ITEM NEXO_SOURCES
         src/ExternalProcess.cpp src/ExternalSetup.cpp src/Discord.cpp src/AppUpdater.cpp
         src/VideoRecorder.cpp src/Trash.cpp src/Archive.cpp src/net/Http.cpp src/net/Crypto.cpp)
