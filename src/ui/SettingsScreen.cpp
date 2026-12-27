@@ -606,6 +606,14 @@ constexpr GradientPreset kGradients[] = {{0x5865F2, 0xEB459E}, {0x0F2027, 0x2C53
 void themePreview(ImDrawList* dl, const theme::ThemeInfo& t, ImVec2 min, ImVec2 max, float rounding)
 {
     const theme::Palette& p = t.palette;
+    // La vignette montre la forme de CE thème (coins carrés, ombres "bloc"...),
+    // pas celle du thème actif : on la prête le temps du dessin.
+    const theme::Shape previous = theme::shape();
+    theme::setShape(t.shape);
+    struct Restore {
+        theme::Shape shape;
+        ~Restore() { theme::setShape(shape); } // [C++] le destructeur remet la forme, même en cas de return
+    } restore{previous};
     if (t.background == theme::Background::Gradient)
         theme::gradientRect(dl, min, max, t.gradientFrom, t.gradientTo, t.gradientAngle, rounding);
     else

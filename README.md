@@ -118,7 +118,7 @@ src/
   scrape/                covers and game info (libretro databases)
   Ui.*                   ImGui setup and notifications
   ui/                    THE DESIGN (see below)
-assets/fonts/            Plus Jakarta Sans font (OFL license)
+assets/fonts/            Plus Jakarta Sans font, plus one font per theme in themes/ (OFL license)
 assets/lang/             translations (en.txt...)
 assets/database/         libretro's System.dat: checksums of known BIOS files
 third_party/             libretro.h, libretro_vulkan.h (MIT), stb_image.h (public domain)
@@ -401,6 +401,20 @@ minutes with the code.
   they announce their current address there, encrypted for their friends, then the existing NAT
   hole punching takes over. A self-hosted (open source) server may be added as an option. In the
   meantime: the invite code.
+
+## Themes
+
+Settings → Appearance offers 13 built-in themes: Light, Refined light, Dark, Neon, OLED Night,
+Living room console, Synthwave, Cyberpunk, Arcade, Retro 16-bit, Game Boy, Amber terminal and
+Pastel. Each one sets the colors, the background, the interface font and the *shape* of the
+interface: how rounded corners are, how thick borders are, and soft or "block" shadows (solid,
+offset, no blur — used by the pixel themes). Accent color, background and font can still be
+customized on top of any theme.
+
+Custom themes can be added without recompiling: one `.ini` file per theme in `<data>/themes/`
+(see the comment at the top of `src/ui/Themes.hpp`). Besides colors, it accepts `round=` (corner
+rounding in %, 0 = square), `border=` (border thickness in pixels), `blockShadow=` (block shadow
+offset, 0 = soft shadow) and `shadowColor=`.
 
 ## Languages
 
@@ -710,7 +724,8 @@ WARRANTY. GPLv3 was chosen because many libretro cores are themselves GPL-licens
 
 Third-party components: SDL3 (zlib), Dear ImGui (MIT), miniupnpc (BSD), Opus (BSD), Vulkan headers
 (Apache 2.0 / MIT), `libretro.h` (MIT), `stb_image.h` (public domain), Plus Jakarta Sans font
-(SIL OFL 1.1, `assets/fonts/OFL.txt`), `System.dat` from libretro-database. libretro cores,
+(SIL OFL 1.1, `assets/fonts/OFL.txt`), theme fonts Sora, Outfit, Manrope, Inter, Pixelify Sans,
+Russo One, Chakra Petch, Fredoka and IBM Plex Mono (SIL OFL 1.1, licenses in `assets/fonts/themes/`), `System.dat` from libretro-database. libretro cores,
 downloaded separately from libretro's server, each have their own license.
 
 **Disclaimer**: Nexo Retro does not provide any BIOS, firmware, keys or games, and does not help

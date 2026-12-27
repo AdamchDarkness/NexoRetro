@@ -152,6 +152,25 @@ Palette palette()
             SuccessSoft, Warning, WarningSoft, Danger,   DangerSoft, NeutralSoft, Favorite,  CoverInk};
 }
 
+namespace {
+Shape g_shape;
+} // namespace
+
+void setShape(const Shape& value)
+{
+    g_shape = value;
+}
+
+const Shape& shape()
+{
+    return g_shape;
+}
+
+float radius(float rounding)
+{
+    return rounding * g_shape.round;
+}
+
 bool isDark()
 {
     return luminance(Ground) < 0.25f;
@@ -324,14 +343,14 @@ void applyImGuiStyle()
     style.WindowBorderSize = 0.0f;
     style.ChildBorderSize = 0.0f;
     style.PopupBorderSize = 1.0f;
-    style.FrameBorderSize = 1.0f;
-    style.WindowRounding = px(24.0f);
-    style.ChildRounding = px(24.0f);
-    style.PopupRounding = px(14.0f);
-    style.FrameRounding = px(999.0f);
-    style.ScrollbarRounding = px(999.0f);
+    style.FrameBorderSize = std::min(g_shape.border, 2.0f);
+    style.WindowRounding = px(radius(24.0f));
+    style.ChildRounding = px(radius(24.0f));
+    style.PopupRounding = px(radius(14.0f));
+    style.FrameRounding = px(radius(999.0f));
+    style.ScrollbarRounding = px(radius(999.0f));
     style.ScrollbarSize = px(10.0f);
-    style.GrabRounding = px(999.0f);
+    style.GrabRounding = px(radius(999.0f));
     style.FramePadding = px(16.0f, 12.0f);
     style.ItemSpacing = px(10.0f, 10.0f);
     style.FontSizeBase = px(14.0f);

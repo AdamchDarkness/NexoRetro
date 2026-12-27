@@ -9,7 +9,10 @@
 //   - un pack de sons pour l'interface (UiSounds.hpp) ;
 //   - les couleurs des jaquettes générées.
 //
-// Cinq thèmes sont intégrés (Clair, Sombre, Nuit OLED, Synthwave, Game Boy).
+// Treize thèmes sont intégrés : Clair, Clair raffiné, Sombre, Néon, Nuit OLED,
+// Console de salon, Synthwave, Cyberpunk, Arcade, Rétro 16 bits, Game Boy,
+// Terminal ambre et Pastel. Chacun a ses couleurs, sa police (dans
+// assets/fonts/themes/) et sa forme (arrondis, bordures, ombres).
 // D'autres peuvent être ajoutés SANS recompiler : un fichier texte par
 // thème dans <données>/themes/, lu au démarrage. Exemple, océan.ini :
 //
@@ -30,6 +33,10 @@
 //   font=fonts/MaPolice.ttf      (relatif au dossier themes/)
 //   sounds=8bits                 (doux, 8bits ou arcade)
 //   covers=#123456,#654321       (couleurs des jaquettes générées)
+//   round=100                    (arrondis, en % : 0 = coins carrés)
+//   border=1                     (épaisseur des bordures, en pixels)
+//   blockShadow=5                (ombre "bloc" décalée de 5 pixels, 0 = douce)
+//   shadowColor=#2B2840          (sa couleur)
 //
 // Par-dessus le thème choisi, les réglages de l'utilisateur (couleur
 // d'accent, fond, image, police...) forment le thème « actif ».
@@ -61,6 +68,7 @@ struct ThemeInfo {
     std::filesystem::path font;  // chemin complet ; vide = police d'origine
     int soundPack = 0;           // 0 = doux, 1 = 8 bits, 2 = arcade
     std::vector<ImU32> covers;   // couleurs des jaquettes générées
+    Shape shape;                 // arrondis, bordures, ombres (Theme.hpp)
 };
 
 // Lit les thèmes : les intégrés, puis les fichiers <dossier>/*.ini.

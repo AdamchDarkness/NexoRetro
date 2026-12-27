@@ -40,7 +40,7 @@ struct Settings {
     // Apparence (Paramètres > Apparence, voir ui/Themes.hpp). Les fichiers
     // (image, police) sont rangés dans <données>/themes/ : on garde leur
     // chemin relatif à ce dossier.
-    std::string theme = "clair";      // "clair", "sombre", "oled", "synthwave", "gameboy"...
+    std::string theme = "clair";      // "clair", "raffine", "sombre", "neon", "oled", "salon", "synthwave", "cyber", "arcade", "seize", "gameboy", "terminal", "pastel"...
     std::string accentColor;          // "#RRGGBB" ; vide = celle du thème
     int background = 0;               // 0 = celui du thème, 1 = couleur, 2 = dégradé, 3 = image
     std::string groundColor;          // fond "couleur" ; vide = celle du thème

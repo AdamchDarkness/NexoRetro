@@ -14,6 +14,13 @@ namespace draw {
 
 void shadow(ImDrawList* dl, ImVec2 min, ImVec2 max, float rounding, float spread, float offsetY, int alpha)
 {
+    rounding = theme::radius(rounding);
+    // Thèmes "pixel" : une ombre pleine, décalée en bas à droite, sans flou.
+    if (const theme::Shape& s = theme::shape(); s.shadowOffset > 0.0f) {
+        const float o = px(s.shadowOffset);
+        dl->AddRectFilled(ImVec2(min.x + o, min.y + o), ImVec2(max.x + o, max.y + o), s.shadowColor, rounding);
+        return;
+    }
     // Chaque couche est très transparente : là où elles se superposent toutes
     // (près de la carte), l'ombre atteint "alpha" ; vers l'extérieur, de
     // moins en moins de couches se recouvrent, d'où le dégradé.
@@ -30,10 +37,16 @@ void shadow(ImDrawList* dl, ImVec2 min, ImVec2 max, float rounding, float spread
 
 void rect(ImDrawList* dl, ImVec2 min, ImVec2 max, ImU32 fill, float rounding, ImU32 border)
 {
+    // La forme du thème : arrondis plus ou moins prononcés, bordures plus ou
+    // moins épaisses (dessinées à l'intérieur du rectangle).
+    rounding = theme::radius(rounding);
     if (fill)
         dl->AddRectFilled(min, max, fill, rounding);
-    if (border)
-        dl->AddRect(min, max, border, rounding, 0, px(1.0f));
+    if (border) {
+        const float w = px(theme::shape().border);
+        const float in = w > px(1.0f) ? w / 2 : 0.0f;
+        dl->AddRect(ImVec2(min.x + in, min.y + in), ImVec2(max.x - in, max.y - in), border, std::max(0.0f, rounding - in), 0, w);
+    }
 }
 
 void dashedRect(ImDrawList* dl, ImVec2 min, ImVec2 max, ImU32 color, float rounding, float thickness)

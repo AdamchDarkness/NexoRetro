@@ -90,6 +90,23 @@ inline ImU32 CoverInk = IM_COL32(0xFF, 0xFF, 0xFF, 255);
 // Du blanc qui reste blanc, quel que soit le thème (texte sur une photo...).
 constexpr ImU32 White = IM_COL32(0xFF, 0xFF, 0xFF, 255);
 
+// --- Formes ---------------------------------------------------------------
+// La "forme" d'un thème : à quel point tout est arrondi, l'épaisseur des
+// bordures et le type d'ombre. Les thèmes pixel ont des coins carrés, de
+// grosses bordures et une ombre "bloc" décalée (sans flou), le thème pastel
+// est tout rond... draw::rect et draw::shadow (Draw.hpp) en tiennent compte,
+// donc tout ce qu'ils dessinent suit le thème.
+struct Shape {
+    float round = 1.0f;        // multiplie les arrondis (0 = coins carrés)
+    float border = 1.0f;       // épaisseur des bordures, en pixels de design
+    float shadowOffset = 0.0f; // > 0 : ombre "bloc" décalée de tant de pixels
+    ImU32 shadowColor = 0;     // couleur de l'ombre "bloc"
+};
+void setShape(const Shape& shape);
+const Shape& shape();
+// Un arrondi des maquettes, adapté à la forme du thème.
+float radius(float rounding);
+
 // Remplace toutes les couleurs ci-dessus, et celles des widgets d'ImGui.
 void setPalette(const Palette& palette);
 // Les couleurs en cours, rangées dans une Palette.
