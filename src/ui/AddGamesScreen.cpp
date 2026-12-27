@@ -129,6 +129,16 @@ void AddGamesScreen::import(UiContext& ctx, const std::vector<fs::path>& paths)
             ctx.userData.addWatchedFolder(path);
             item.title = toUtf8(path.filename());
             item.status = ImportItem::Status::Folder;
+#ifdef _WIN32
+        } else if (lowerExtension(path) == ".exe") {
+            // Un programme : un jeu PC sans boutique (démo, jeu sans DRM, vieux
+            // jeu sur CD, itch.io...), lancé directement par Nexo Retro.
+            const System* pc = Library::systemById("pc");
+            ctx.userData.addManualGame(path, pc->id);
+            item.system = pc;
+            item.title = Library::pcTitle(path);
+            item.status = ImportItem::Status::Added;
+#endif
         } else if (const System* system = Library::guessSystem(path)) {
             ctx.userData.addManualGame(path, system->id);
             item.system = system;
@@ -172,12 +182,24 @@ void AddGamesScreen::draw(UiContext& ctx)
     draw::text(dl, ImVec2(cx - hs.x / 2, zoneMin.y + px(126.0f)), Weight::Medium, 13.0f, theme::Muted, hint);
     const float b1 = draw::measure(Weight::Bold, 14.0f, "Choisir des fichiers").x + px(36.0f);
     const float b2 = draw::measure(Weight::Bold, 14.0f, "Ajouter un dossier").x + px(36.0f);
-    ImGui::SetCursorScreenPos(ImVec2(cx - (b1 + b2 + px(10.0f)) / 2, zoneMin.y + px(160.0f)));
+#ifdef _WIN32
+    // Un jeu PC sans boutique : on choisit son programme (.exe).
+    const char* pcLabel = "Jeu PC (.exe)";
+    const float b3 = draw::measure(Weight::Bold, 14.0f, pcLabel).x + px(36.0f) + px(10.0f);
+#else
+    const float b3 = 0.0f;
+#endif
+    ImGui::SetCursorScreenPos(ImVec2(cx - (b1 + b2 + b3 + px(10.0f)) / 2, zoneMin.y + px(160.0f)));
     if (button("Choisir des fichiers", {.style = ButtonStyle::Primary, .height = 42.0f}))
         ctx.openDialog(DialogPurpose::AddGameFiles);
     sameLine();
     if (button("Ajouter un dossier", {.style = ButtonStyle::Outline, .height = 42.0f}))
         ctx.openDialog(DialogPurpose::AddGameFolder);
+#ifdef _WIN32
+    sameLine();
+    if (button(pcLabel, {.style = ButtonStyle::Outline, .height = 42.0f}))
+        ctx.openDialog(DialogPurpose::AddPcGame);
+#endif
     ImGui::SetCursorScreenPos(ImVec2(zoneMin.x, zoneMax.y));
     space(20.0f);
 

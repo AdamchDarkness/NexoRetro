@@ -6,6 +6,8 @@
 //   dossiers surveillés   ajoutés depuis l'écran "Ajouter des jeux"
 //   fichiers ajoutés      un par un (glisser-déposer, "Choisir des fichiers")
 
+#include "PcGames.hpp"
+
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -54,7 +56,7 @@ struct Game {
     const char* preferredCores = nullptr;
     // Jeu PC (console "pc", voir PcGames.hpp) : path est son dossier
     // d'installation, et voici comment le lancer.
-    std::string store;             // "Steam", "Epic Games", "GOG"
+    std::string store;             // "Steam", "Epic Games", "GOG", "Ubisoft Connect" ; vide = ajouté à la main
     std::string launch;            // adresse qui le lance (steam://...) ; vide = exe
     std::filesystem::path exe;     // son programme, s'il est connu
     std::string args;
@@ -78,6 +80,9 @@ public:
     // Tous les fichiers d'un jeu : lui-même, plus les pistes d'un .cue ou
     // les disques d'un .m3u (pour le supprimer en entier).
     static std::vector<std::filesystem::path> filesOf(const std::filesystem::path& game);
+    // Le nom d'un jeu PC ajouté par son programme : celui de son dossier, en
+    // remontant les sous-dossiers techniques ("Jeu\bin\x64\jeu.exe" -> "Jeu").
+    static std::string pcTitle(const std::filesystem::path& exe);
 
     void scan(const UserData& userData);
 
@@ -106,8 +111,13 @@ public:
     // Dossier surveillé injoignable au dernier scan (NAS éteint, clé USB
     // débranchée...) : ses jeux sont absents, mais rien n'est oublié.
     bool isOffline(const std::filesystem::path& folder) const;
-    // Ajouter (ou non) les jeux PC installés au prochain scan.
-    void setPcGamesEnabled(bool enabled) { m_pcGames = enabled; }
+    // Ajouter (ou non) les jeux PC installés au prochain scan, et de quelles
+    // boutiques. (Les jeux PC ajoutés à la main restent toujours.)
+    void setPcGames(bool enabled, const pcgames::Stores& stores)
+    {
+        m_pcGames = enabled;
+        m_pcStores = stores;
+    }
     // Un dossier sur le réseau : \\nas\jeux, ou un lecteur réseau (Z:).
     static bool isNetworkPath(const std::filesystem::path& folder);
 
@@ -124,6 +134,7 @@ private:
     std::vector<std::string> m_offline; // clés (UserData::keyOf) des dossiers injoignables
     std::map<std::string, std::filesystem::path> m_externalPaths;
     bool m_pcGames = true;
+    pcgames::Stores m_pcStores;
 };
 
 // "Super Mario World (USA) [!]" -> "Super Mario World"

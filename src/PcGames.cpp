@@ -260,6 +260,46 @@ void detectGog(std::vector<Found>& out)
 #endif
 }
 
+// Ubisoft Connect : Launcher\Installs\<numéro> donne le dossier du jeu ; son
+// nom est dans la liste des programmes installés ("Uplay Install <numéro>").
+// Le lanceur d'Ubisoft le démarre par son adresse uplay://launch/<numéro>/0.
+void detectUbisoft(std::vector<Found>& out)
+{
+#ifdef _WIN32
+    if (!g_testRoot.empty())
+        return;
+    const std::wstring base = L"SOFTWARE\\WOW6432Node\\Ubisoft\\Launcher\\Installs";
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, base.c_str(), 0, KEY_READ, &key) != ERROR_SUCCESS)
+        return;
+    wchar_t id[64];
+    for (DWORD i = 0;; ++i) {
+        DWORD length = static_cast<DWORD>(std::size(id));
+        if (RegEnumKeyExW(key, i, id, &length, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS)
+            break;
+        Found f;
+        f.installDir = fs::path(regText(HKEY_LOCAL_MACHINE, base + L"\\" + id, L"InstallDir")).make_preferred();
+        std::error_code ec;
+        if (f.installDir.empty() || !fs::is_directory(f.installDir, ec))
+            continue;
+        // (InstallDir finit par "/" : sans lui, filename() donne le nom du dossier.)
+        if (f.installDir.filename().empty())
+            f.installDir = f.installDir.parent_path();
+        const std::wstring uninstall =
+            std::wstring(L"SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Uplay Install ") + id;
+        f.title = toUtf8(fs::path(regText(HKEY_LOCAL_MACHINE, uninstall, L"DisplayName")));
+        if (f.title.empty())
+            f.title = toUtf8(f.installDir.filename()); // (à défaut : le nom de son dossier)
+        f.store = "Ubisoft Connect";
+        f.launch = "uplay://launch/" + toUtf8(fs::path(id)) + "/0";
+        out.push_back(std::move(f));
+    }
+    RegCloseKey(key);
+#else
+    (void)out;
+#endif
+}
+
 } // namespace
 
 void setTestRoot(fs::path root)
@@ -284,13 +324,18 @@ fs::path steamDir()
     return {};
 }
 
-std::vector<Found> detect()
+std::vector<Found> detect(const Stores& stores)
 {
     std::vector<Found> games;
     const Uint64 start = SDL_GetTicks();
-    detectSteam(games);
-    detectEpic(games);
-    detectGog(games);
+    if (stores.steam)
+        detectSteam(games);
+    if (stores.epic)
+        detectEpic(games);
+    if (stores.gog)
+        detectGog(games);
+    if (stores.ubisoft)
+        detectUbisoft(games);
     SDL_Log("Jeux PC : %zu trouvés (%llu ms)", games.size(), static_cast<unsigned long long>(SDL_GetTicks() - start));
     return games;
 }
@@ -343,6 +388,10 @@ bool runningFrom(const fs::path& dir)
 #ifdef _WIN32
     if (dir.empty())
         return false;
+    // Jeu ajouté à la main : on a son programme, on surveille son dossier.
+    std::error_code ec;
+    if (fs::is_regular_file(dir, ec))
+        return runningFrom(dir.parent_path());
     // Comparaison sans majuscules, dossier terminé par "\" (pour que
     // "C:\Jeux\Doom" ne corresponde pas à "C:\Jeux\Doom 2").
     std::wstring prefix = fs::path(dir).make_preferred().wstring();

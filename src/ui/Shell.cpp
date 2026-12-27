@@ -342,6 +342,7 @@ void Shell::onDialogResult(UiContext& ctx, const DialogResult& result)
     switch (result.purpose) {
     case DialogPurpose::AddGameFiles:
     case DialogPurpose::AddGameFolder:
+    case DialogPurpose::AddPcGame:
         ctx.nav.go(Screen::AddGames);
         m_addGames.import(ctx, result.paths);
         break;

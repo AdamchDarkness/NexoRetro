@@ -17,7 +17,7 @@
 enum class DialogPurpose { AddGameFiles, AddGameFolder, AddBiosFile, AddBiosFolder, ChooseCover, ImportSave, ChooseExternal, ImportSystemFiles,
                            ChooseBackground, ChooseFont, ExportBios, ImportBios, MakePortable,
                            ExportLibraryCsv, ExportLibraryHtml, ChooseSpeedrunFolder,
-                           ImportSplits, ExportSplits };
+                           ImportSplits, ExportSplits, AddPcGame };
 
 struct DialogResult {
     DialogPurpose purpose;

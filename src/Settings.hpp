@@ -38,6 +38,16 @@ struct Settings {
     bool autoScrape = true; // chercher tout seul les nouveaux jeux
     // Jeux PC installés (Steam, Epic, GOG) ajoutés à la bibliothèque.
     bool pcGames = true;
+    // ... et, boutique par boutique, celles dont on veut les jeux.
+    bool pcSteam = true;
+    bool pcEpic = true;
+    bool pcGog = true;
+    bool pcUbisoft = true;
+    // Mode hors ligne : aucune recherche sur Internet au démarrage (mises à
+    // jour, jaquettes), pour un voyage ou une connexion payante.
+    bool offline = false;
+    // Aperçu vidéo du jeu choisi (bibliothèque), après un court instant.
+    bool videoPreview = true; // (sans le son)
     // Bibliothèque : 0 = grille, 1 = liste, 2 = carrousel, 3 = boîtes 3D,
     // 4 = cartouches, 5 = CD
     int libraryView = 0;

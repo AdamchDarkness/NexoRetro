@@ -4,6 +4,7 @@
 
 #include "../Lang.hpp"
 #include "Screens.hpp"
+#include "VideoPreview.hpp"
 #include "Widgets.hpp"
 
 #include <imgui_internal.h> // ImGui::ShadeVertsLinearColorGradientKeepAlpha
@@ -675,10 +676,36 @@ void LibraryScreen::drawDetail(UiContext& ctx, const Game& game, float width, fl
     const ImU32 night = theme::rgb(0x0B0F1A);
     const ImU32 tint = theme::rgb(game.system->color);
     draw::rect(dl, hMin, hMax, night, px(16.0f));
-    if (info && !info->snap.empty() && ctx.covers.drawImage(dl, hMin, hMax, info->snap, px(16.0f)))
-        draw::rect(dl, hMin, hMax, theme::withAlpha(night, 110), px(16.0f));
-    else
+    // L'aperçu : la vidéo du jeu s'il y en a une (après un court instant),
+    // sinon un diaporama de sa capture et de son écran-titre, sinon la capture.
+    bool video = false;
+    if (ctx.video && ctx.settings.videoPreview) {
+        ctx.video->show(&game);
+        video = ctx.video->draw(dl, hMin, hMax, px(16.0f));
+    }
+    if (video) {
+        draw::rect(dl, hMin, hMax, theme::withAlpha(night, 50), px(16.0f)); // (léger : la vidéo reste bien visible)
+    } else if (info && !info->snap.empty()) {
+        // Diaporama : une image toutes les 4 secondes, avec un fondu au noir.
+        const bool slideshow = ctx.settings.videoPreview && !info->titleScreen.empty();
+        const double t = ImGui::GetTime();
+        const std::string& image = slideshow && static_cast<int>(t / 4.0) % 2 ? info->titleScreen : info->snap;
+        if (ctx.covers.drawImage(dl, hMin, hMax, image, px(16.0f)) ||
+            ctx.covers.drawImage(dl, hMin, hMax, info->snap, px(16.0f))) {
+            int veil = 110;
+            if (slideshow) {
+                const double phase = std::fmod(t, 4.0); // (0,4 s de fondu de chaque côté du changement)
+                const double edge = std::min(phase, 4.0 - phase);
+                if (edge < 0.4)
+                    veil = 110 + static_cast<int>((0.4 - edge) / 0.4 * 145);
+            }
+            draw::rect(dl, hMin, hMax, theme::withAlpha(night, veil), px(16.0f));
+        } else {
+            draw::rect(dl, hMin, hMax, theme::withAlpha(tint, 120), px(16.0f));
+        }
+    } else {
         draw::rect(dl, hMin, hMax, theme::withAlpha(tint, 120), px(16.0f));
+    }
 
     // La jaquette, à cheval sur l'en-tête, et le cœur des favoris.
     const ImVec2 cMin(o.x + pad, o.y + px(72.0f));

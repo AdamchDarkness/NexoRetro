@@ -121,6 +121,9 @@ App::App(AppOptions options)
                     case DialogPurpose::ImportBios: m_dialogs.openZip(m_video.window(), purpose); break;
                     case DialogPurpose::MakePortable:
                     case DialogPurpose::ChooseSpeedrunFolder: m_dialogs.openFolder(m_video.window(), purpose); break;
+                    case DialogPurpose::AddPcGame:
+                        m_dialogs.openFile(m_video.window(), purpose, "Programme du jeu", "exe");
+                        break;
                     case DialogPurpose::ImportSplits:
                         m_dialogs.openFile(m_video.window(), purpose, "Splits LiveSplit", "lss");
                         break;
@@ -148,7 +151,7 @@ App::App(AppOptions options)
                 [this] { rescan(); },
                 [this] {
                     m_settings.save(dir("settings.ini"));
-                    if (m_settings.autoScrape)
+                    if (m_settings.autoScrape && !m_settings.offline)
                         m_scraper.requestMissing(m_library.games());
                     applySettings();
                     m_session.setNickname(m_settings.nickname);
@@ -232,6 +235,7 @@ App::App(AppOptions options)
 {
     m_covers.setScraper(&m_scraper);
     m_context.appUpdater = &m_appUpdater;
+    m_context.video = &m_videoPreview;
     m_context.customDataDir = m_options.dataDirGiven;
     m_context.installUpdate = [this] { installAppUpdate(); };
 }
@@ -248,7 +252,8 @@ void App::rescan()
     }
     applyScrapedInfo();
     // Les nouveaux jeux sont cherchés en ligne tout de suite (en arrière-plan).
-    if (m_settings.autoScrape)
+    // (Mode hors ligne : rien n'est cherché tout seul.)
+    if (m_settings.autoScrape && !m_settings.offline)
         m_scraper.requestMissing(m_library.games());
 }
 
@@ -286,6 +291,7 @@ App::~App()
     closeGame();
     // Les jaquettes sont des textures OpenGL : à libérer avant le contexte.
     m_covers.releaseTextures();
+    m_videoPreview.releaseTexture();
     sounds::shutdown();
 }
 
@@ -329,7 +335,9 @@ bool App::init()
     // en arrière-plan ; pas pendant les tests automatiques, sauf EMU_TEST_CORE_UPDATE).
     const bool automatedTest = m_options.maxFrames > 0 || !m_options.netTestHost.empty() || !m_options.netTestJoin.empty();
     m_voice.setMicAllowed(!automatedTest);
-    if (m_settings.coreAutoUpdate && (!automatedTest || SDL_getenv("EMU_TEST_CORE_UPDATE")))
+    // Mode hors ligne : aucune vérification au démarrage (ni cores, ni Nexo Retro).
+    const bool online = !m_settings.offline;
+    if (online && m_settings.coreAutoUpdate && (!automatedTest || SDL_getenv("EMU_TEST_CORE_UPDATE")))
         m_coreUpdater.check(SDL_getenv("EMU_TEST_CORE_UPDATE") != nullptr);
     // Nexo Retro lui-même : une nouvelle version ? Même règle (au plus une
     // fois par jour, jamais pendant les tests automatiques). Les tests la
@@ -339,7 +347,7 @@ bool App::init()
         m_testAppUpdate = test;
     if (!m_testAppUpdate.empty())
         m_appUpdater.check(true);
-    else if (m_settings.appAutoCheck && !automatedTest && now() - m_settings.appLastCheck >= 24 * 3600)
+    else if (online && m_settings.appAutoCheck && !automatedTest && now() - m_settings.appLastCheck >= 24 * 3600)
         m_appUpdater.check(true);
 
     // Taille de la fenêtre : celle des maquettes (1440 x 900), agrandie selon
@@ -444,6 +452,12 @@ bool App::init()
         SDL_Log("TEST BIBLIOTHÈQUE : %s", result.c_str());
     }
     m_nav.openDuplicates = m_options.testDuplicates;
+    m_nav.openCleanup = m_options.testCleanup;
+    if (m_options.testCleanup) {
+        const library_tools::Cleanup c = library_tools::analyze(m_library.games(), m_userData, m_scraper);
+        SDL_Log("TEST NETTOYEUR : %zu vide(s), %zu incomplet(s), %zu sans jaquette, %zu doublon(s)", c.empty.size(),
+                c.missing.size(), c.noCover.size(), c.duplicates);
+    }
     if (m_options.welcome)
         m_nav.welcomeStep = m_options.welcomeStep;
     if (m_options.testDuplicates)
@@ -921,6 +935,7 @@ void App::drawUi()
     sounds::setSuspended(m_mode == Mode::Playing);
     m_ui.beginFrame();
     m_covers.newFrame();
+    m_videoPreview.newFrame();
     // Les résultats du scraper (jaquettes, infos) arrivent ici.
     if (m_scraper.update())
         applyScrapedInfo();
@@ -1907,6 +1922,7 @@ bool App::launch(const fs::path& corePath, const fs::path& romPath, const fs::pa
     // avant qu'il disparaisse.
     m_ui.shutdownRenderer();
     m_covers.releaseTextures();
+    m_videoPreview.releaseTexture();
     m_video.destroyContext();
 
     auto core = std::make_unique<Core>(m_video, m_audio, m_input);
@@ -2155,6 +2171,7 @@ bool App::restartGraphics()
 {
     m_ui.shutdownRenderer();
     m_covers.releaseTextures();
+    m_videoPreview.releaseTexture();
     m_video.destroyContext();
     return m_video.createContext({}) && m_ui.initRenderer();
 }
@@ -2177,7 +2194,11 @@ void App::applySettings()
     // La langue de l'interface (fichiers assets/lang/<code>.txt).
     if (lang::current() != m_settings.language)
         lang::setLanguage(paths::base() / "assets" / "lang", m_settings.language);
-    m_library.setPcGamesEnabled(m_settings.pcGames);
+    m_library.setPcGames(m_settings.pcGames, {.steam = m_settings.pcSteam,
+                                              .epic = m_settings.pcEpic,
+                                              .gog = m_settings.pcGog,
+                                              .ubisoft = m_settings.pcUbisoft});
+    m_videoPreview.configure(m_settings.videoPreview, m_settings.offline);
     for (const System& s : Library::systems())
         if (s.external() && !s.pc) {
             const auto it = m_settings.externalPaths.find(s.id);

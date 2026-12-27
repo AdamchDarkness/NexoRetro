@@ -42,11 +42,14 @@
 #include <string>
 #include <vector>
 
+class VideoPreview;
+
 namespace ui {
 
 enum class Screen { Home, Library, Game, AddGames, Bios, Friends, Settings, Speedrun, Recap };
 
 // Où l'on se trouve dans l'application.
+
 struct Navigation {
     Screen screen = Screen::Home;
     std::filesystem::path game;     // jeu affiché sur la fiche
@@ -59,6 +62,7 @@ struct Navigation {
     bool openSave = false;          // ... "Sauvegarde du jeu" (tests)
     bool openCheats = false;        // ... "Codes de triche", onglet en ligne (tests)
     bool openDuplicates = false;
+    bool openCleanup = false; // (tests : la fenêtre du nettoyeur)
     int welcomeStep = -1;           // assistant : aller à cette étape (tests)    // Paramètres : ouvrir "Doublons et versions" (tests)
     std::string externalChoosing;   // console dont on choisit l'émulateur externe
     bool bigPicture = false;        // mode Big Picture (plein écran, à la manette)
@@ -144,6 +148,8 @@ struct UiContext {
     // "Installer maintenant" : télécharge si besoin, puis ferme l'appli et
     // lance l'installateur (jamais pendant une partie en ligne).
     std::function<void()> installUpdate;
+    // L'aperçu vidéo du jeu choisi (voir VideoPreview.hpp), branché par App.
+    VideoPreview* video = nullptr;
 
     std::filesystem::path dir(const char* name) const { return paths::data(dataDir, name); }
 };
@@ -389,11 +395,15 @@ private:
     void drawUpdates(UiContext& ctx, float width);  // Nexo Retro lui-même : nouvelle version
     void drawAppearance(UiContext& ctx, float width, bool& changed); // thèmes, fond, police, sons
     void drawDuplicates(UiContext& ctx);                            // fenêtre "Doublons et versions"
+    void drawCleanup(UiContext& ctx);                               // fenêtre "Nettoyer la bibliothèque"
+    void drawOffline(UiContext& ctx, float width, bool& changed);   // mode hors ligne, tout télécharger d'avance
     void drawParental(UiContext& ctx, float width, bool& changed);  // contrôle parental
     char m_pin[16] = "";
     bool m_parentalUnlocked = false; // code parent donné (jusqu'à "Verrouiller" ou la fermeture)
     std::vector<library_tools::Duplicates> m_duplicates;
     bool m_openDuplicates = false;
+    library_tools::Cleanup m_cleanup;
+    bool m_openCleanup = false;
     bool m_colorPending = false; // une couleur réglée à la souris, à enregistrer en lâchant
     std::deque<std::string> m_coreQueue;            // cores à installer l'un après l'autre
     std::map<std::string, std::string> m_argsEdit;  // arguments en cours de saisie

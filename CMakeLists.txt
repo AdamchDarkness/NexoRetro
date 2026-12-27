@@ -228,6 +228,7 @@ set(NEXO_SOURCES
     src/ui/Draw.cpp
     src/ui/Widgets.cpp
     src/ui/Covers.cpp
+    src/ui/VideoPreview.cpp
     src/ui/AchievementPopup.cpp
     src/ui/Common.cpp
     src/ui/Shell.cpp

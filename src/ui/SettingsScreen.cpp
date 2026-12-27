@@ -10,12 +10,15 @@
 #include "../Utf8.hpp"
 #include "Screens.hpp"
 #include "Themes.hpp"
+#include "VideoPreview.hpp"
 #include "Widgets.hpp"
 #include "../Compat.hpp"
 
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <map>
+#include <set>
 #include <sstream>
 
 using theme::px;
@@ -1650,17 +1653,48 @@ void SettingsScreen::draw(UiContext& ctx)
                 onSecond();
             return false;
         };
-        // Les jeux PC déjà installés (Steam, Epic, GOG) dans la bibliothèque.
+        // Les jeux PC déjà installés (Steam, Epic, GOG, Ubisoft) dans la bibliothèque.
         {
+            std::map<std::string, int> perStore;
             int pcCount = 0;
             for (const Game& g : ctx.library.games())
-                pcCount += g.system->pc;
-            const std::string detail = s.pcGames ? "Steam, Epic Games et GOG : " + std::to_string(pcCount) +
-                                                       (pcCount > 1 ? " jeux trouvés" : " jeu trouvé") + ", lancés depuis Nexo Retro"
-                                                 : std::string("Ajouter à la bibliothèque les jeux installés avec Steam, Epic Games et GOG");
+                if (g.system->pc) {
+                    ++pcCount;
+                    ++perStore[g.store];
+                }
+            const std::string detail = s.pcGames ? std::to_string(pcCount) + (pcCount > 1 ? " jeux PC" : " jeu PC") +
+                                                       " dans la bibliothèque, lancés depuis Nexo Retro"
+                                                 : std::string("Ajouter à la bibliothèque les jeux installés avec vos boutiques");
             if (settingRow("Jeux PC installés", detail.c_str(), w, px(46.0f), [&] { return toggle("##pcGames", &s.pcGames); })) {
                 ctx.settingsChanged();
                 ctx.rescan();
+            }
+            // Boutique par boutique : celles dont on veut les jeux.
+            if (s.pcGames) {
+                struct Store {
+                    const char* name;
+                    const char* id;
+                    bool* on;
+                };
+                const Store stores[] = {{"Steam", "##pcSteam", &s.pcSteam},
+                                        {"Epic Games", "##pcEpic", &s.pcEpic},
+                                        {"GOG", "##pcGog", &s.pcGog},
+                                        {"Ubisoft Connect", "##pcUbisoft", &s.pcUbisoft}};
+                for (const Store& store : stores) {
+                    const int n = perStore.count(store.name) ? perStore.at(store.name) : 0;
+                    const std::string hint = !*store.on ? std::string("Ses jeux ne sont pas ajoutés")
+                                             : n == 0  ? std::string("Aucun jeu installé trouvé")
+                                                       : std::to_string(n) + (n > 1 ? " jeux" : " jeu");
+                    const std::string label = std::string("    ") + store.name;
+                    if (settingRow(label.c_str(), hint.c_str(), w, px(46.0f), [&] { return toggle(store.id, store.on); })) {
+                        ctx.settingsChanged();
+                        ctx.rescan();
+                    }
+                }
+                if (const int manual = perStore.count("") ? perStore.at("") : 0; manual > 0) {
+                    const std::string count = std::to_string(manual) + (manual > 1 ? " jeux" : " jeu");
+                    valueRow("    Ajoutés à la main", "Par leur programme (.exe), depuis « Ajouter des jeux »", count, nullptr, {});
+                }
             }
         }
         // Tout Nexo Retro sur une clé USB (la copie se fait en arrière-plan).
@@ -1683,18 +1717,22 @@ void SettingsScreen::draw(UiContext& ctx)
                        return twoButtons("CSV", "HTML", [&] { ctx.openDialog(DialogPurpose::ExportLibraryCsv); },
                                          [&] { ctx.openDialog(DialogPurpose::ExportLibraryHtml); });
                    });
-        settingRow("Doublons et versions", "Le même jeu présent plusieurs fois : fichier en double, ou autre région", w,
+        settingRow("Nettoyer la bibliothèque", "Doublons, fichiers vides, pistes ou disques manquants, jeux sans jaquette", w,
                    px(130.0f), [&] {
-                       if (button("Rechercher", {.style = ButtonStyle::Outline, .height = 38.0f, .width = 130.0f,
-                                                 .fontSize = 13.0f})) {
-                           m_duplicates = library_tools::findDuplicates(ctx.library.games());
-                           if (m_duplicates.empty())
-                               ctx.notify("Aucun doublon dans votre bibliothèque");
+                       if (button("Analyser", {.style = ButtonStyle::Outline, .height = 38.0f, .width = 130.0f,
+                                               .fontSize = 13.0f})) {
+                           m_cleanup = library_tools::analyze(ctx.library.games(), ctx.userData, ctx.scraper);
+                           if (m_cleanup.clean())
+                               ctx.notify("Rien à nettoyer : votre bibliothèque est en ordre");
                            else
-                               m_openDuplicates = true;
+                               m_openCleanup = true;
                        }
                        return false;
                    });
+        changed |= settingRow("Aperçu vidéo",
+                              "Dans la bibliothèque, le jeu choisi s'anime : sa vidéo (la vôtre, ou la bande-annonce Steam), "
+                              "sinon ses images en diaporama. Sans le son",
+                              w, px(46.0f), [&] { return toggle("##videoPreview", &s.videoPreview); });
         if (const size_t hidden = ctx.userData.hiddenCount(); hidden > 0) {
             const std::string count = std::to_string(hidden) + (hidden > 1 ? " jeux" : " jeu");
             settingRow("Jeux retirés", "Retirés de la bibliothèque, mais toujours sur le disque", w,
@@ -1714,6 +1752,7 @@ void SettingsScreen::draw(UiContext& ctx)
                            return false;
                        });
         }
+        drawOffline(ctx, w, changed);
         break;
     }
     case 5: {
@@ -1812,6 +1851,7 @@ void SettingsScreen::draw(UiContext& ctx)
     }
     endCard();
     drawDuplicates(ctx);
+    drawCleanup(ctx);
 
     if (changed)
         ctx.settingsChanged();
@@ -2000,6 +2040,208 @@ void SettingsScreen::drawDuplicates(UiContext& ctx)
     }
     ImGui::PopStyleVar(3);
     ImGui::PopStyleColor();
+}
+
+// --- Nettoyer la bibliothèque ------------------------------------------------------
+
+void SettingsScreen::drawCleanup(UiContext& ctx)
+{
+    if (ctx.nav.openCleanup) {
+        ctx.nav.openCleanup = false;
+        m_cleanup = library_tools::analyze(ctx.library.games(), ctx.userData, ctx.scraper);
+        m_openCleanup = !m_cleanup.clean();
+    }
+    if (m_openCleanup) {
+        ImGui::OpenPopup("##cleanup");
+        m_openCleanup = false;
+    }
+    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(std::min(px(760.0f), viewport->Size.x - px(32.0f)),
+                                    std::min(px(640.0f), viewport->Size.y - px(32.0f))));
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, theme::Surface);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, px(28.0f, 28.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, px(28.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 0.0f);
+    if (ImGui::BeginPopupModal("##cleanup", nullptr, ImGuiWindowFlags_NoDecoration)) {
+        const float width = ImGui::GetContentRegionAvail().x;
+        const ImVec2 top = ImGui::GetCursorPos();
+        text("Nettoyer la bibliothèque", 22.0f, Weight::ExtraBold);
+        const size_t problems = m_cleanup.empty.size() + m_cleanup.missing.size();
+        text(std::to_string(problems) + (problems > 1 ? " fichiers abîmés" : " fichier abîmé") + " · " +
+                 std::to_string(m_cleanup.noCover.size()) + " sans jaquette · " + std::to_string(m_cleanup.duplicates) +
+                 " doublon(s)",
+             13.0f, Weight::Medium, theme::Muted);
+        const ImVec2 after = ImGui::GetCursorPos();
+        ImGui::SetCursorPos(ImVec2(top.x + width - px(40.0f), top.y));
+        if (iconButton("##close", draw::Icon::Close, ButtonStyle::Soft, 40.0f))
+            ImGui::CloseCurrentPopup();
+        ImGui::SetCursorPos(after);
+        textWrapped("« Retirer » enlève le jeu de la bibliothèque sans toucher au fichier. « Corbeille » met ses fichiers "
+                    "dans la Corbeille de Windows (récupérables).",
+                    12.0f, Weight::Medium, theme::Muted, width);
+        space(4.0f);
+
+        ImGui::BeginChild("##list", ImVec2(0, 0));
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const float rowW = ImGui::GetContentRegionAvail().x;
+        // Ce qu'on fait après la boucle (le scan refait la liste des jeux).
+        std::filesystem::path toHide, toTrash;
+        bool showDuplicates = false;
+
+        // Une ligne : nom du fichier, détail, et des boutons à droite.
+        auto fileRow = [&](const std::filesystem::path& path, const std::string& detail, bool trash) {
+            ImGui::PushID(toUtf8(path).c_str());
+            const ImVec2 p = ImGui::GetCursorScreenPos();
+            const float buttons = trash ? px(240.0f) : px(124.0f);
+            draw::rect(dl, p, ImVec2(p.x + rowW, p.y + px(56.0f)), theme::Ground, px(12.0f));
+            draw::textEllipsis(dl, ImVec2(p.x + px(14.0f), p.y + px(9.0f)), Weight::Bold, 13.0f, theme::Ink,
+                               toUtf8(path.filename()), rowW - buttons - px(24.0f));
+            draw::textEllipsis(dl, ImVec2(p.x + px(14.0f), p.y + px(30.0f)), Weight::Medium, 12.0f, theme::Muted, detail,
+                               rowW - buttons - px(24.0f));
+            ImGui::SetCursorScreenPos(ImVec2(p.x + rowW - buttons, p.y + px(10.0f)));
+            if (trash) {
+                if (button("Corbeille", {.style = ButtonStyle::Outline, .height = 36.0f, .width = 110.0f, .fontSize = 13.0f}))
+                    toTrash = path;
+                sameLine(6.0f);
+            }
+            if (button("Retirer", {.style = ButtonStyle::Outline, .height = 36.0f, .width = 110.0f, .fontSize = 13.0f}))
+                toHide = path;
+            ImGui::SetCursorScreenPos(p);
+            ImGui::Dummy(ImVec2(rowW, px(56.0f)));
+            ImGui::PopID();
+        };
+
+        if (!m_cleanup.empty.empty()) {
+            space(6.0f);
+            overline("FICHIERS VIDES");
+            text("Téléchargement raté ou copie interrompue : ces fichiers ne contiennent rien.", 12.0f, Weight::Medium,
+                 theme::Muted);
+            for (const std::filesystem::path& path : m_cleanup.empty)
+                fileRow(path, "0 octet · " + toUtf8(path.parent_path()), true);
+        }
+        if (!m_cleanup.missing.empty()) {
+            space(6.0f);
+            overline("PISTES OU DISQUES MANQUANTS");
+            text("Le jeu cite des fichiers qui ne sont pas à côté de lui : il ne se lancera pas.", 12.0f, Weight::Medium,
+                 theme::Muted);
+            for (const library_tools::Cleanup::Missing& m : m_cleanup.missing) {
+                std::string list;
+                for (size_t i = 0; i < m.parts.size() && i < 3; ++i)
+                    list += (i ? ", " : "") + m.parts[i];
+                if (m.parts.size() > 3)
+                    list += "… (+" + std::to_string(m.parts.size() - 3) + ")";
+                fileRow(m.game, "Manque : " + list, false);
+            }
+        }
+        if (!m_cleanup.noCover.empty()) {
+            space(6.0f);
+            overline("SANS JAQUETTE");
+            const size_t n = m_cleanup.noCover.size();
+            textWrapped(std::to_string(n) + (n > 1 ? " jeux gardent" : " jeu garde") +
+                            " leur jaquette générée. Une nouvelle recherche en ligne en trouve parfois ; sinon, choisissez "
+                            "une image dans la fiche du jeu (« Changer la jaquette »).",
+                        12.0f, Weight::Medium, theme::Muted, rowW);
+            if (button(ctx.settings.offline ? "Recherche impossible : mode hors ligne" : "Rechercher en ligne",
+                       {.style = ButtonStyle::Outline, .icon = draw::Icon::Refresh, .height = 38.0f, .fontSize = 13.0f,
+                        .disabled = ctx.settings.offline || ctx.scraper.pending() > 0})) {
+                for (const std::filesystem::path& path : m_cleanup.noCover)
+                    if (const Game* g = ctx.library.find(path))
+                        ctx.scraper.request(*g, true);
+                ctx.notify("Recherche lancée pour " + std::to_string(n) + (n > 1 ? " jeux" : " jeu"));
+            }
+        }
+        if (m_cleanup.duplicates > 0) {
+            space(6.0f);
+            overline("DOUBLONS ET VERSIONS");
+            text("Le même jeu plusieurs fois : fichier en double, ou autre région.", 12.0f, Weight::Medium, theme::Muted);
+            if (button("Voir les doublons", {.style = ButtonStyle::Outline, .height = 38.0f, .fontSize = 13.0f}))
+                showDuplicates = true;
+        }
+        ImGui::EndChild();
+
+        if (!toHide.empty() || !toTrash.empty()) {
+            if (!toTrash.empty()) {
+                if (const Game* g = ctx.library.find(toTrash))
+                    ctx.removeGame(*g, true);
+            } else {
+                ctx.userData.hide(toHide);
+                ctx.userData.save();
+                ctx.rescan();
+            }
+            m_cleanup = library_tools::analyze(ctx.library.games(), ctx.userData, ctx.scraper);
+            if (m_cleanup.clean())
+                ImGui::CloseCurrentPopup();
+        }
+        if (showDuplicates) {
+            ImGui::CloseCurrentPopup();
+            m_duplicates = library_tools::findDuplicates(ctx.library.games());
+            m_openDuplicates = !m_duplicates.empty();
+        }
+        ImGui::EndPopup();
+    }
+    ImGui::PopStyleVar(3);
+    ImGui::PopStyleColor();
+}
+
+// --- Mode hors ligne ----------------------------------------------------------------
+
+void SettingsScreen::drawOffline(UiContext& ctx, float width, bool& changed)
+{
+    namespace fs = std::filesystem;
+    Settings& s = ctx.settings;
+    space(10.0f);
+    overline("HORS LIGNE");
+    changed |= settingRow("Mode hors ligne",
+                          "Aucune recherche sur Internet au démarrage (mises à jour, jaquettes) : pour un voyage ou une "
+                          "connexion limitée",
+                          width, px(46.0f), [&] { return toggle("##offline", &s.offline); });
+
+    // Ce qu'il manque pour jouer sans Internet : les cores des consoles de
+    // la bibliothèque, les jaquettes et infos, les bandes-annonces Steam.
+    std::set<std::string> cores;
+    int covers = 0, trailers = 0;
+    std::error_code ec;
+    for (const Game& g : ctx.library.games()) {
+        if (!g.system->external() && !ctx.library.hasCore(g))
+            cores.insert(ctx.library.coreFileFor(g));
+        if (!ctx.scraper.find(g.path))
+            ++covers;
+        if (!g.steamAppId.empty() && !fs::exists(ctx.dir("videos") / ("steam-" + g.steamAppId + ".mp4"), ec) &&
+            !fs::exists(ctx.dir("videos") / ("steam-" + g.steamAppId + ".none"), ec))
+            ++trailers;
+    }
+    const int videoQueue = ctx.video ? ctx.video->pending() : 0;
+    const bool working = !m_coreQueue.empty() || ctx.installer.busy() || ctx.scraper.pending() > 0 || videoQueue > 0;
+    std::string hint;
+    if (working) {
+        hint = "Téléchargement en cours :";
+        if (!m_coreQueue.empty() || ctx.installer.busy())
+            hint += " cores (encore " + std::to_string(m_coreQueue.size() + (ctx.installer.busy() ? 1 : 0)) + ")";
+        if (ctx.scraper.pending() > 0)
+            hint += " · jaquettes (encore " + std::to_string(ctx.scraper.pending()) + ")";
+        if (videoQueue > 0)
+            hint += " · vidéos (encore " + std::to_string(videoQueue) + ")";
+    } else if (cores.empty() && covers == 0 && (trailers == 0 || !s.videoPreview)) {
+        hint = "Tout est prêt : vous pouvez jouer sans Internet";
+    } else {
+        hint = "Il manque " + std::to_string(cores.size()) + " core(s), " + std::to_string(covers) + " jaquette(s)";
+        if (s.videoPreview)
+            hint += ", " + std::to_string(trailers) + " bande(s)-annonce(s)";
+    }
+    settingRow("Tout préparer pour jouer sans Internet", hint.c_str(), width, px(190.0f), [&] {
+        if (button(s.offline ? "Coupez le hors ligne" : "Tout télécharger",
+                   {.style = ButtonStyle::Accent, .icon = draw::Icon::Download, .height = 38.0f, .width = 190.0f,
+                    .fontSize = 13.0f, .disabled = s.offline || working})) {
+            for (const std::string& core : cores)
+                m_coreQueue.push_back(core);
+            ctx.scraper.requestMissing(ctx.library.games());
+            if (ctx.video && s.videoPreview)
+                ctx.video->prefetch(ctx.library.games());
+            ctx.notify("Préparation du hors ligne lancée");
+        }
+        return false;
+    });
 }
 
 } // namespace ui

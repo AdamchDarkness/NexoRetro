@@ -280,6 +280,18 @@ void Library::addGame(const fs::path& path, const System& system)
     std::error_code ec;
     Game game;
     std::string stem = toUtf8(path.stem());
+    // Jeu PC ajouté à la main (son .exe) : lancé directement, depuis son
+    // dossier, sous le nom de ce dossier (voir pcTitle).
+    if (system.pc) {
+        game.title = pcTitle(path);
+        game.path = path;
+        game.system = &system;
+        game.exe = path;
+        game.workDir = path.parent_path();
+        game.size = fs::file_size(path, ec);
+        m_games.push_back(std::move(game));
+        return;
+    }
     // PS3 / PS4 : un jeu installé est un dossier dont le programme s'appelle
     // EBOOT.BIN (JEU/PS3_GAME/USRDIR/EBOOT.BIN). Les autres .bin ne sont pas
     // des jeux ; le nom du jeu est celui de son dossier.
@@ -302,6 +314,18 @@ void Library::addGame(const fs::path& path, const System& system)
     game.system = &system;
     game.size = fs::file_size(path, ec);
     m_games.push_back(std::move(game));
+}
+
+std::string Library::pcTitle(const fs::path& exe)
+{
+    static const std::set<std::string> technical = {"bin", "bin64", "bin32", "x64", "x86", "win64", "win32",
+                                                    "binaries", "game", "release", "retail", "windows"};
+    for (fs::path dir = exe.parent_path(); !dir.empty() && dir != dir.root_path(); dir = dir.parent_path()) {
+        const std::string name = toUtf8(dir.filename());
+        if (!name.empty() && !technical.count(toLower(name)))
+            return cleanTitle(name);
+    }
+    return cleanTitle(toUtf8(exe.stem()));
 }
 
 void Library::scan(const UserData& userData)
@@ -370,10 +394,10 @@ void Library::scan(const UserData& userData)
         });
     }
 
-    // 4. Les jeux PC installés (Steam, Epic, GOG), si l'option est active.
+    // 4. Les jeux PC installés (Steam, Epic, GOG, Ubisoft), si l'option est active.
     if (m_pcGames) {
         const System* pc = systemById("pc");
-        for (pcgames::Found& f : pcgames::detect()) {
+        for (pcgames::Found& f : pcgames::detect(m_pcStores)) {
             if (!seen.insert(UserData::keyOf(f.installDir)).second || userData.isHidden(f.installDir))
                 continue;
             Game game;

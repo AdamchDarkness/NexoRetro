@@ -11,6 +11,7 @@
 #include <ctime>
 #include <fstream>
 #include <map>
+#include <sstream>
 #include <system_error>
 
 namespace fs = std::filesystem;
@@ -245,6 +246,73 @@ std::vector<Duplicates> findDuplicates(const std::vector<Game>& games)
     // Les vrais doublons d'abord : ce sont eux qui prennent de la place pour rien.
     std::stable_sort(result.begin(), result.end(),
                      [](const Duplicates& a, const Duplicates& b) { return a.identical && !b.identical; });
+    return result;
+}
+
+std::vector<std::string> missingParts(const std::filesystem::path& game)
+{
+    std::string ext = toUtf8(game.extension());
+    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    std::vector<std::string> missing;
+    if (ext != ".cue" && ext != ".m3u" && ext != ".gdi")
+        return missing;
+    std::ifstream in(game);
+    std::string line;
+    std::error_code ec;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r')
+            line.pop_back();
+        std::string name;
+        if (ext == ".cue") {
+            // FILE "Piste 1.bin" BINARY
+            const size_t start = line.find('"');
+            const size_t end = start == std::string::npos ? start : line.find('"', start + 1);
+            if (line.find("FILE") == std::string::npos || end == std::string::npos)
+                continue;
+            name = line.substr(start + 1, end - start - 1);
+        } else if (ext == ".m3u") {
+            if (line.empty() || line[0] == '#')
+                continue;
+            name = line;
+        } else {
+            // .gdi : "1 0 4 2352 track01.bin 0" (le nom peut être entre guillemets)
+            const size_t quote = line.find('"');
+            if (quote != std::string::npos) {
+                const size_t end = line.find('"', quote + 1);
+                if (end == std::string::npos)
+                    continue;
+                name = line.substr(quote + 1, end - quote - 1);
+            } else {
+                std::istringstream words(line);
+                std::string w;
+                for (int i = 0; words >> w; ++i)
+                    if (i == 4)
+                        name = w;
+            }
+        }
+        if (!name.empty() && !fs::exists(game.parent_path() / fromUtf8(name), ec))
+            missing.push_back(name);
+    }
+    return missing;
+}
+
+Cleanup analyze(const std::vector<Game>& games, const UserData& userData, const scrape::Scraper& scraper)
+{
+    Cleanup result;
+    for (const Game& g : games) {
+        if (g.system->pc)
+            continue; // (les jeux PC : un dossier, une boutique, rien à vérifier ici)
+        std::error_code ec;
+        if (fs::is_regular_file(g.path, ec) && fs::file_size(g.path, ec) == 0)
+            result.empty.push_back(g.path);
+        else if (std::vector<std::string> parts = missingParts(g.path); !parts.empty())
+            result.missing.push_back({g.path, std::move(parts)});
+        const GameRecord* record = userData.find(g.path);
+        const scrape::GameInfo* info = scraper.find(g.path);
+        if ((!record || record->cover.empty()) && (!info || info->boxart.empty()))
+            result.noCover.push_back(g.path);
+    }
+    result.duplicates = findDuplicates(games).size();
     return result;
 }
 

@@ -27,6 +27,7 @@
 #include "Video.hpp"
 #include "VoiceChat.hpp"
 #include "ui/Covers.hpp"
+#include "ui/VideoPreview.hpp"
 #include "ui/PauseMenu.hpp"
 #include "net/LinkPlay.hpp"
 #include "net/LinkTunnel.hpp"
@@ -85,6 +86,7 @@ struct AppOptions {
     std::filesystem::path netTestRelay;     // --net-relay <fichier> : servir de relais, code écrit dans ce fichier
     std::filesystem::path netTestRelayCode; // --net-relay-code <fichier> : héberger par ce relais           // --net-night : soirée jeu de test (hôte)
     bool testDuplicates = false;         // --test-duplicates : affiche les doublons dans le journal
+    bool testCleanup = false;            // --test-cleanup : ouvre le nettoyeur, son résultat dans le journal
     std::filesystem::path portableCopy; // --portable-copy <dossier> : comme le bouton des Paramètres
     std::vector<std::filesystem::path> drop; // --drop <fichier> : comme un glisser-déposer (répétable)
     std::filesystem::path exportBios; // --export-bios <fichier.zip> : comme le bouton des Paramètres
@@ -206,6 +208,7 @@ private:
     Library m_library;
     BiosManager m_bios;
     Covers m_covers;
+    VideoPreview m_videoPreview{dir("videos")};
     FileDialogs m_dialogs;
     ui::Navigation m_nav;
     ui::Shell m_shell;

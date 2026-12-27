@@ -191,6 +191,8 @@ bool parseArgs(int argc, char** argv, AppOptions& out)
             out.openSlots = true;
         else if (arg == "--net-night")
             out.netTestNight = true;
+        else if (arg == "--test-cleanup")
+            out.testCleanup = true;
         else if (arg == "--test-duplicates")
             out.testDuplicates = true;
         else if (arg == "--portable-copy" && i + 1 < argc)

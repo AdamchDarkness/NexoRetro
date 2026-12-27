@@ -38,6 +38,12 @@ void Settings::load(const std::filesystem::path& file)
         else if (key == "autoSaveState") autoSaveState = number != 0;
         else if (key == "autoScrape") autoScrape = number != 0;
         else if (key == "pcGames") pcGames = number != 0;
+        else if (key == "pcSteam") pcSteam = number != 0;
+        else if (key == "pcEpic") pcEpic = number != 0;
+        else if (key == "pcGog") pcGog = number != 0;
+        else if (key == "pcUbisoft") pcUbisoft = number != 0;
+        else if (key == "offline") offline = number != 0;
+        else if (key == "videoPreview") videoPreview = number != 0;
         else if (key == "nickname" && !value.empty()) nickname = value;
         else if (key == "libraryView") libraryView = std::clamp(number, 0, 5);
         else if (key == "uiZoom") uiZoom = std::clamp(number, 80, 150);
@@ -115,6 +121,12 @@ void Settings::save(const std::filesystem::path& file) const
         << "autoSaveState=" << autoSaveState << '\n'
         << "autoScrape=" << autoScrape << '\n'
         << "pcGames=" << pcGames << '\n'
+        << "pcSteam=" << pcSteam << '\n'
+        << "pcEpic=" << pcEpic << '\n'
+        << "pcGog=" << pcGog << '\n'
+        << "pcUbisoft=" << pcUbisoft << '\n'
+        << "offline=" << offline << '\n'
+        << "videoPreview=" << videoPreview << '\n'
         << "nickname=" << nickname << '\n'
         << "libraryView=" << libraryView << '\n'
         << "uiZoom=" << uiZoom << '\n'
