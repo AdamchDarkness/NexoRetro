@@ -4,6 +4,7 @@
 #include "Bytes.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 namespace net {
@@ -69,6 +70,47 @@ const char* qualityLabel(LinkQuality quality)
     case LinkQuality::Unknown: break;
     }
     return "Mesure…";
+}
+
+LinkVerdict verdictOf(const LinkTest& t)
+{
+    LinkVerdict v;
+    if (t.received == 0) {
+        v.level = 4;
+        v.title = "Aucune réponse";
+        v.advice = "La liaison est coupée : vérifiez le Wi-Fi, ou quittez et rejoignez de nouveau le salon.";
+        return v;
+    }
+    // Le décalage à prévoir : un aller simple, plus les retards habituels.
+    v.delayFrames = std::max(1, static_cast<int>(std::ceil((t.averageMs / 2.0 + t.jitterMs) / 16.7)));
+    if (t.lossPct >= 10 || t.averageMs > 250 || t.jitterMs > 80) {
+        v.level = 3;
+        v.title = "Difficile";
+        v.advice = "La partie risque de saccader. Un câble Ethernet, ou arrêter les téléchargements et les vidéos, aide souvent.";
+    } else if (t.averageMs <= 60 && t.jitterMs <= 15 && t.lossPct < 2) {
+        v.level = 0;
+        v.title = "Parfait pour jouer";
+        v.advice = "Aucun décalage ressenti, même pour les jeux de combat.";
+    } else if (t.averageMs <= 130 && t.jitterMs <= 35 && t.lossPct < 5) {
+        v.level = 1;
+        v.title = "Très bien jouable";
+        v.advice = "Un léger décalage, rattrapé par le rollback : on ne le sent presque pas.";
+    } else {
+        v.level = 2;
+        v.title = "Jouable";
+        v.advice = "Ça marche, avec un peu de décalage : préférez les jeux calmes (RPG, plateformes, puzzle).";
+    }
+    return v;
+}
+
+const char* pathLabel(LinkTest::Path path)
+{
+    switch (path) {
+    case LinkTest::Path::Local: return "Réseau local";
+    case LinkTest::Path::Relay: return "Par le relais";
+    case LinkTest::Path::Internet: break;
+    }
+    return "Direct par Internet";
 }
 
 Session::Session() = default;
@@ -441,12 +483,13 @@ bool Session::hostViaRelay(const std::string& salonName, const std::string& pass
     return true;
 }
 
-bool Session::host(const std::string& salonName, const std::string& password)
+bool Session::host(const std::string& salonName, const std::string& password, uint32_t fixedSession)
 {
     if (!openSocket(true))
         return false;
     m_isHost = true;
-    m_sessionId = SDL_rand_bits() & 0xFFFFFF; // 24 bits : il doit tenir dans le code court
+    // 24 bits : il doit tenir dans le code court.
+    m_sessionId = (fixedSession ? fixedSession : SDL_rand_bits()) & 0xFFFFFF;
     if (m_sessionId == 0)
         m_sessionId = 1;
     // Le mot de passe ne circule jamais : seule son empreinte, mélangée au
@@ -624,19 +667,148 @@ void Session::selectGame(const SalonGame& game)
     broadcastRoster();
 }
 
+void Session::removePeerQuietly(uint8_t id, const std::string& reason, const std::string& notice)
+{
+    auto it = m_peers.find(id);
+    if (it == m_peers.end())
+        return;
+    // On envoie l'avis trois fois tout de suite (pas de renvoi possible
+    // ensuite : l'ami est retiré de la liste immédiatement). Le texte
+    // (depuis la 0.12) remplace le message d'office chez lui.
+    Link& link = it->second.link;
+    const uint32_t seq = link.nextSeq++;
+    const std::string p =
+        packet(Packet::Reliable, ByteWriter().u32(seq).u8(static_cast<uint8_t>(Kind::Kick)).str(notice).data());
+    for (int i = 0; i < 3; ++i)
+        sendRaw(link.addr, p.data(), p.size());
+    removePeer(id, reason);
+}
+
 void Session::kick(uint8_t memberId)
 {
     auto it = m_peers.find(memberId);
     if (!m_isHost || it == m_peers.end())
         return;
-    // On envoie l'avis trois fois tout de suite (pas de renvoi possible
-    // ensuite : l'ami est retiré de la liste immédiatement).
-    Link& link = it->second.link;
-    const uint32_t seq = link.nextSeq++;
-    const std::string p = packet(Packet::Reliable, ByteWriter().u32(seq).u8(static_cast<uint8_t>(Kind::Kick)).data());
-    for (int i = 0; i < 3; ++i)
-        sendRaw(link.addr, p.data(), p.size());
-    removePeer(memberId, it->second.name + " a été retiré du salon");
+    removePeerQuietly(memberId, it->second.name + " a été retiré du salon", "Vous avez été retiré du salon par l'hôte");
+}
+
+void Session::ban(uint8_t memberId)
+{
+    auto it = m_peers.find(memberId);
+    if (!m_isHost || it == m_peers.end())
+        return;
+    m_bans.push_back({it->second.playerId, it->second.name});
+    removePeerQuietly(memberId, it->second.name + " a été banni du salon", "L'hôte vous a banni de ses salons");
+}
+
+void Session::unban(size_t index)
+{
+    if (index < m_bans.size())
+        m_bans.erase(m_bans.begin() + static_cast<std::ptrdiff_t>(index));
+}
+
+bool Session::banned(uint64_t playerId, const std::string& name) const
+{
+    for (const Ban& b : m_bans) {
+        // Avec un identifiant, lui seul compte (un homonyme n'est pas banni) ;
+        // sans (ancienne version), on compare le pseudo.
+        if (b.playerId != 0 && playerId != 0) {
+            if (b.playerId == playerId)
+                return true;
+        } else if (!b.name.empty() && b.name == name) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// --- Test "peut-on jouer ensemble ?" ------------------------------------------------
+// Pendant 10 s, des pings partent 60 fois par seconde (le rythme des touches
+// d'une partie) : on mesure le ping moyen, sa régularité et les pertes.
+
+namespace {
+constexpr Uint64 kLinkTestMs = 10000;
+constexpr uint32_t kProbeTag = 0x4E585453; // "NXTS" : distingue ces pings des pings habituels
+} // namespace
+
+void Session::startLinkTest()
+{
+    if (!inSalon())
+        return;
+    const Uint64 now = SDL_GetTicks();
+    m_linkTestStart = now;
+    m_linkTestUntil = now + kLinkTestMs;
+    SDL_Log("Réseau : test de liaison lancé (10 s)");
+    m_linkTests.clear();
+    auto reset = [](Link& link) {
+        link.probeSent = 0;
+        link.probeRtts.clear();
+        link.lastProbe = 0;
+    };
+    if (m_isHost)
+        for (auto& [id, peer] : m_peers)
+            reset(peer.link);
+    else
+        reset(m_hostLink);
+}
+
+float Session::linkTestProgress() const
+{
+    if (!m_linkTestUntil)
+        return m_linkTests.empty() ? 0.0f : 1.0f;
+    return std::clamp(static_cast<float>(SDL_GetTicks() - m_linkTestStart) / kLinkTestMs, 0.0f, 1.0f);
+}
+
+void Session::serviceLinkTest(Link& link, Uint64 now)
+{
+    if (now >= m_linkTestUntil || now - link.lastProbe < 16)
+        return;
+    link.lastProbe = now;
+    send(link.addr, Packet::Ping, ByteWriter().u32(static_cast<uint32_t>(now)).u32(link.probeSent++).u32(kProbeTag).data());
+}
+
+void Session::finishLinkTest()
+{
+    m_linkTestUntil = 0;
+    m_linkTests.clear();
+    auto measure = [&](uint8_t id, const std::string& name, const Link& link) {
+        LinkTest t;
+        t.id = id;
+        t.name = name;
+        t.sent = static_cast<int>(link.probeSent);
+        t.received = static_cast<int>(link.probeRtts.size());
+        t.lossPct = t.sent > 0 ? std::clamp((t.sent - t.received) * 100 / t.sent, 0, 100) : 0;
+        if (!link.probeRtts.empty()) {
+            std::vector<int> sorted = link.probeRtts;
+            std::sort(sorted.begin(), sorted.end());
+            long long sum = 0;
+            for (int ms : sorted)
+                sum += ms;
+            t.averageMs = static_cast<int>(sum / static_cast<long long>(sorted.size()));
+            t.minMs = sorted.front();
+            // La régularité : l'écart entre un ping habituel (la médiane) et
+            // les plus lents (les 10 % du haut), là où ça saccade.
+            const int median = sorted[sorted.size() / 2];
+            const int slow = sorted[std::min(sorted.size() - 1, sorted.size() * 9 / 10)];
+            t.jitterMs = std::max(0, slow - median);
+        }
+        if (m_relay)
+            t.path = LinkTest::Path::Relay;
+        else if (isPrivate(link.addr.ip) || (link.addr.ip >> 24) == 127)
+            t.path = LinkTest::Path::Local;
+        m_linkTests.push_back(t);
+        SDL_Log("Réseau : test de liaison avec %s : %d/%d réponses, %d ms, ±%d ms", name.c_str(), t.received, t.sent, t.averageMs, t.jitterMs);
+    };
+    if (m_isHost) {
+        for (const auto& [id, peer] : m_peers)
+            measure(id, peer.name, peer.link);
+    } else {
+        std::string hostName = "Hôte";
+        for (const Member& m : m_members)
+            if (m.host)
+                hostName = m.name;
+        measure(0, hostName, m_hostLink);
+    }
 }
 
 void Session::setLocalStatus(GameStatus status)
@@ -658,9 +830,10 @@ void Session::rebuildMembers()
 {
     if (m_isHost) {
         m_members.clear();
-        m_members.push_back({0, m_nickname, -1, -1, m_localStatus, true, true});
+        m_members.push_back({0, m_nickname, -1, -1, m_localStatus, true, true, true, m_playerId});
         for (const auto& [id, peer] : m_peers)
-            m_members.push_back({id, peer.name, peer.link.pingMs, peer.link.lossPct, peer.status, false, false});
+            m_members.push_back({id, peer.name, peer.link.pingMs, peer.link.lossPct, peer.status, false, false, peer.modern,
+                                 peer.playerId});
     } else {
         // Un membre connaît sa propre vérification avant que l'hôte ne la
         // renvoie, et mesure lui-même sa liaison avec l'hôte.
@@ -806,7 +979,10 @@ void Session::update()
             return;
         }
         if (now - m_lastProbe > kProbeIntervalMs) {
-            const std::string hello = ByteWriter().u8(kProtocolVersion).u32(m_nonce).u64(m_passwordHash).str(m_nickname).data();
+            // (Depuis la 0.12, l'identifiant de l'émulateur suit le pseudo :
+            // un hôte plus ancien ne le lit pas.)
+            const std::string hello =
+                ByteWriter().u8(kProtocolVersion).u32(m_nonce).u64(m_passwordHash).str(m_nickname).u64(m_playerId).data();
             for (const Address& a : m_targets)
                 send(a, Packet::Hello, hello);
             // Le réseau local : deux fois par seconde suffisent.
@@ -827,6 +1003,8 @@ void Session::update()
         std::vector<std::pair<uint8_t, std::string>> lost;
         for (auto& [id, peer] : m_peers) {
             serviceLink(peer.link, now);
+            if (m_linkTestUntil)
+                serviceLinkTest(peer.link, now);
             if (now - peer.link.lastReceived > kTimeoutMs)
                 lost.push_back({id, peer.name + " ne répond plus"});
         }
@@ -838,6 +1016,8 @@ void Session::update()
     }
     case State::InSalon:
         serviceLink(m_hostLink, now);
+        if (m_linkTestUntil)
+            serviceLinkTest(m_hostLink, now);
         if (now - m_hostLink.lastReceived > kTimeoutMs) {
             // Plus de nouvelles de l'hôte (Wi-Fi coupé, passage en 4G...) :
             // on le rejoint de nouveau tout seul, avec le même code. S'il
@@ -854,6 +1034,9 @@ void Session::update()
     default:
         break;
     }
+    // Fin du test (une demi-seconde de plus pour les dernières réponses).
+    if (m_linkTestUntil && now > m_linkTestUntil + 500)
+        finishLinkTest();
 }
 
 // --- Réception -------------------------------------------------------------------------
@@ -922,7 +1105,11 @@ void Session::handlePacket(const Address& from, const uint8_t* data, size_t size
             send(from, Packet::Pong, payload);
         break;
     case Packet::Pong:
-        if (link && payload.size() >= 4) {
+        if (link && payload.size() >= 12 && read32(reinterpret_cast<const uint8_t*>(payload.data()) + 8) == kProbeTag) {
+            // Réponse à un ping du test de liaison.
+            const auto* p = reinterpret_cast<const uint8_t*>(payload.data());
+            link->probeRtts.push_back(static_cast<int>(static_cast<uint32_t>(SDL_GetTicks()) - read32(p)));
+        } else if (link && payload.size() >= 4) {
             const auto* p = reinterpret_cast<const uint8_t*>(payload.data());
             link->pingMs = static_cast<int>(static_cast<uint32_t>(SDL_GetTicks()) - read32(p));
             if (payload.size() >= 8)
@@ -997,6 +1184,10 @@ void Session::handleHello(const Address& from, const std::string& payload)
     const std::string name = r.str().substr(0, 32);
     if (!r.ok())
         return;
+    // L'identifiant de son émulateur (absent : version antérieure à la 0.12).
+    ByteReader extra = r;
+    const uint64_t playerId = extra.u64();
+    const bool modern = extra.ok();
     auto reject = [&](const char* reason) { send(from, Packet::Reject, ByteWriter().str(reason).data()); };
 
     // Déjà membre (il n'a peut-être pas reçu notre "Bienvenue") ?
@@ -1011,6 +1202,8 @@ void Session::handleHello(const Address& from, const std::string& payload)
         return reject("Versions de l'émulateur différentes : mettez-le à jour tous les deux");
     if (m_passwordHash != 0 && password != m_passwordHash)
         return reject("Mot de passe incorrect");
+    if (banned(modern ? playerId : 0, name))
+        return reject("L'hôte vous a banni de ses salons");
     if (static_cast<int>(m_peers.size()) + 1 >= kMaxMembers)
         return reject("Le salon est complet");
 
@@ -1021,6 +1214,8 @@ void Session::handleHello(const Address& from, const std::string& payload)
     Peer& peer = m_peers[id];
     peer.id = id;
     peer.nonce = nonce;
+    peer.playerId = modern ? playerId : 0;
+    peer.modern = modern;
     peer.name = name.empty() ? "Ami " + std::to_string(id) : name;
     peer.status = m_game ? GameStatus::Checking : GameStatus::Unknown;
     peer.link.addr = from;
@@ -1122,9 +1317,11 @@ void Session::handleMessage(const Address& from, Kind kind, const std::string& d
                                                  : "L'hôte a choisi " + g.title);
         break;
     }
-    case Kind::Kick:
-        closeSalon("Vous avez été retiré du salon par l'hôte");
+    case Kind::Kick: {
+        const std::string notice = r.str();
+        closeSalon(r.ok() && !notice.empty() ? notice : "Vous avez été retiré du salon par l'hôte");
         break;
+    }
     case Kind::App:
         m_events.push_back({Event::Type::AppMessage, {}, {}, 0, r.rest()});
         break;
@@ -1176,6 +1373,9 @@ void LanFinder::update()
         for (uint32_t ip : targets)
             for (int i = 0; i < kLanPorts; ++i)
                 m_socket->sendTo({ip, static_cast<uint16_t>(kLanPortBase + i)}, probe.data(), probe.size());
+        // Les salons récents, par Internet (si la box de l'hôte laisse passer).
+        for (const Address& a : m_watched)
+            m_socket->sendTo(a, probe.data(), probe.size());
     }
     uint8_t buffer[1500];
     Address from;
@@ -1193,6 +1393,7 @@ void LanFinder::update()
         salon.players = r.u8();
         salon.password = r.u8() == 1;
         salon.seen = now;
+        salon.local = isPrivate(from.ip) || (from.ip >> 24) == 127;
         if (!r.ok() || salon.code.empty() || version != kProtocolVersion)
             continue; // (version différente : la partie serait refusée de toute façon)
         // Le même salon répond par plusieurs chemins (box, 127.0.0.1...) : une seule ligne.

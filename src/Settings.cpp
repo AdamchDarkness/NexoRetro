@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <ctime>
 #include <fstream>
 #include <string>
@@ -84,6 +85,13 @@ void Settings::load(const std::filesystem::path& file)
         else if (key == "appLastCheck") appLastCheck = std::atoll(value.c_str()); // (trop grand pour atoi)
         else if (key == "appIgnoredVersion") appIgnoredVersion = value;
         else if (key == "netStats") netStats = number != 0;
+        else if (key == "netGraph") netGraph = number != 0;
+        else if (key == "playerId") playerId = std::strtoull(value.c_str(), nullptr, 16);
+        else if (key == "salonPermanent") salonPermanent = number != 0;
+        else if (key == "salonSession") salonSession = static_cast<unsigned>(std::strtoul(value.c_str(), nullptr, 10)) & 0xFFFFFF;
+        else if (key == "salonName") salonName = value;
+        else if (key == "salonLastCode") salonLastCode = value;
+        else if (key == "turnMode") turnMode = std::clamp(number, 0, 4);
         else if (key == "voiceMode") voiceMode = std::clamp(number, 0, 2);
         else if (key == "voiceKey" && number > 0) voiceKey = number;
         else if (key == "voiceVolume") voiceVolume = std::clamp(number, 0, 200);
@@ -167,6 +175,13 @@ void Settings::save(const std::filesystem::path& file) const
         << "appLastCheck=" << appLastCheck << '\n'
         << "appIgnoredVersion=" << appIgnoredVersion << '\n'
         << "netStats=" << netStats << '\n'
+        << "netGraph=" << netGraph << '\n'
+        << "playerId=" << std::hex << playerId << std::dec << '\n'
+        << "salonPermanent=" << salonPermanent << '\n'
+        << "salonSession=" << salonSession << '\n'
+        << "salonName=" << salonName << '\n'
+        << "salonLastCode=" << salonLastCode << '\n'
+        << "turnMode=" << turnMode << '\n'
         << "voiceMode=" << voiceMode << '\n'
         << "voiceKey=" << voiceKey << '\n'
         << "voiceVolume=" << voiceVolume << '\n'

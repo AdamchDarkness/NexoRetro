@@ -38,6 +38,14 @@
 // sans jamais deviner (ils attendent les vraies touches), et sans freiner
 // les joueurs. Un ami qui arrive pendant la partie devient spectateur.
 //
+// À tour de rôle (jeux à un joueur) : une seule manette pour la console,
+// qui passe d'un joueur à l'autre (toutes les N minutes, ou quand celui qui
+// joue "passe la main"). Chacun envoie ses touches comme d'habitude ; la
+// console ne reçoit que celles du joueur dont c'est le tour. Le changement
+// de tour est décidé par l'hôte pour une image précise, un peu dans le
+// futur : tout le monde change à la même image (sinon, un retour en arrière
+// rattrape l'écart).
+//
 // Un joueur qui perd la connexion n'arrête plus la partie : elle se met en
 // pause pendant qu'on l'attend (60 s). Son émulateur rejoint le salon tout
 // seul (Session) ; l'hôte lui rend sa place de joueur (même pseudo) et
@@ -91,6 +99,10 @@ public:
 
     // --- Hôte : démarrer une partie avec tous les membres du salon -------
     bool hostStart(Session& session, std::string& error);
+    // Hôte, avant hostStart : à tour de rôle. 0 = non (tous ensemble) ;
+    // sinon la durée d'un tour en secondes, ou kTurnOnDemand (à la demande).
+    static constexpr int kTurnOnDemand = 0xFFFF;
+    void setTurnMode(int seconds) { m_turnSeconds = seconds; }
 
     // App transmet chaque message de jeu reçu, et appelle update() à chaque image.
     void onAppMessage(Session& session, uint8_t from, const std::string& data);
@@ -132,6 +144,16 @@ public:
     int rollbacks() const { return m_rollbackCount; }
     int deepestRollback() const { return m_deepestRollback; }
     std::string statusText() const; // "En attente de Lou…", pour l'écran de jeu
+
+    // --- À tour de rôle ------------------------------------------------------
+    bool turnMode() const { return m_turnSeconds != 0; }
+    int turnSeconds() const { return m_turnSeconds; }
+    int turnPort() const;                // le joueur dont c'est le tour (port)
+    std::string turnName() const;
+    bool myTurn() const { return turnMode() && turnPort() == m_localPort; }
+    int turnSecondsLeft() const;         // -1 : à la demande
+    // Passer la main au joueur suivant (celui qui joue, ou l'hôte).
+    void passTurn(Session& session);
 
     void stop(Session& session, const std::string& reason);
     std::vector<std::string> takeMessages();
@@ -194,6 +216,13 @@ private:
     // Hôte : les amis arrivés pendant la partie, une fois leur jeu vérifié.
     void admitLate(Session& session);
     std::string startMessage() const;
+    // À tour de rôle : à qui la manette à l'image f, et les touches que la
+    // console reçoit vraiment (celles du joueur dont c'est le tour, port 1).
+    uint8_t turnAt(uint32_t frame) const;
+    FrameInputs consoleInputs(const FrameInputs& inputs, uint32_t frame) const;
+    uint8_t nextTurnPort(uint8_t after) const;
+    void scheduleTurn(Session& session, uint8_t port); // hôte
+    void applyTurn(uint32_t frame, uint8_t port);
 
     Phase m_phase = Phase::Idle;
     bool m_isHost = false;
@@ -268,6 +297,14 @@ private:
     int m_simulatedLossPct = 0;
     int m_simulatedJitterMs = 0;
     std::vector<Delayed> m_delayed;
+
+    // À tour de rôle : image du changement -> port du joueur.
+    int m_turnSeconds = 0;
+    std::map<uint32_t, uint8_t> m_turns;
+    // Changements reçus pour une autre manche (resynchronisation en cours).
+    std::map<uint8_t, std::vector<std::pair<uint32_t, uint8_t>>> m_turnPending;
+    bool m_turnResyncNotice = false; // hôte : prévenir du tour en cours après une resynchronisation
+    uint8_t m_turnResyncPort = 0;
 
     int m_desyncs = 0;
     int m_resyncs = 0;

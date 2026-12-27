@@ -134,6 +134,10 @@ private:
     void runNetplayFrames();
     void drawNetplayOverlay();
     void drawOnlineStats(); // en ligne : qui parle, ping et pertes
+    void drawNetGraph();    // en ligne : graphique de la connexion (30 dernières secondes)
+    void drawTurnBanner();  // à tour de rôle : à qui la manette
+    void updateOnlineLog(); // historique des parties, salons récents, salons surveillés
+    void finishOnlineRecord();
     Input::PadState scriptedInput() const;
     void updateNetTest(const net::Session::Event* event);
 
@@ -224,6 +228,28 @@ private:
     std::vector<net::Session::Event> m_deferredEvents; // reçus pendant une image (pompe du câble)
     std::map<std::string, std::string> m_launchOptions; // options imposées au prochain lancement
     ui::OnlineState m_online;
+    // Salons récents (et réseau local) : on regarde s'ils sont ouverts, quand
+    // on n'est dans aucun salon. Ceux déjà annoncés ne le sont pas deux fois.
+    net::LanFinder m_salonWatch;
+    std::vector<std::string> m_announcedSalons;
+    bool m_rememberSalon = false; // membre : retenir ce salon dès qu'on connaît son hôte
+    // Partie en ligne en cours, pour l'historique.
+    bool m_onlineRecording = false;
+    OnlineGame m_onlineRecord;
+    Uint64 m_onlineRecordStart = 0;
+    long long m_pingSum = 0;
+    int m_pingSamples = 0;
+    Uint64 m_lastPingSample = 0;
+    // Graphique de la connexion : un point toutes les 250 ms.
+    struct NetSample {
+        int pingMs = -1;
+        int lossPct = -1;
+        int rollbacks = 0; // retours en arrière pendant ces 250 ms
+        bool waiting = false; // la partie attendait quelqu'un
+    };
+    std::vector<NetSample> m_netSamples;
+    Uint64 m_lastNetSample = 0;
+    int m_lastRollbacks = 0;
     FileHasher m_hasher;
     scrape::Scraper m_scraper;
     ExternalInstaller m_installer; // émulateurs externes installés en un clic

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(NexoRetro VERSION 0.11.0 LANGUAGES C CXX)
+project(NexoRetro VERSION 0.12.0 LANGUAGES C CXX)
 
 # macOS : un peu d'Objective-C (SDL) et d'Objective-C++ (src/mac/Trash.mm),
 # les langages des bibliothèques d'Apple. À déclarer ici, avant tout le reste.
@@ -192,6 +192,7 @@ set(NEXO_SOURCES
     src/PcGames.cpp
     src/Shortcuts.cpp
     src/UserData.cpp
+    src/OnlineLog.cpp
     src/Settings.cpp
     src/Bios.cpp
     src/Archive.cpp

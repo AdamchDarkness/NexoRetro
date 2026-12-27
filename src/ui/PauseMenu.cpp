@@ -141,6 +141,10 @@ PauseAction PauseMenu::draw(const std::string& gameTitle, const std::string& sys
                  online.micMuted ? draw::Icon::Mic : draw::Icon::MicOff);
         item(online.netStats ? "Masquer le ping et les pertes" : "Afficher le ping et les pertes", "",
              PauseAction::ToggleNetStats, draw::Icon::Users);
+        item(online.netGraph ? "Masquer le graphique de connexion" : "Graphique de connexion", "",
+             PauseAction::ToggleNetGraph, draw::Icon::Chart);
+        if (online.turns)
+            item("Passer la main", "", PauseAction::PassTurn, draw::Icon::ChevronRight);
     }
     // Le volume : une barre à faire glisser (ou gauche/droite à la manette).
     separator();

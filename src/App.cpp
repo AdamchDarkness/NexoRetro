@@ -173,6 +173,12 @@ App::App(AppOptions options)
                         else
                             error = "Cette console n'a pas de câble link";
                     } else {
+                        // À tour de rôle : 2, 5 ou 10 min par tour, ou à la demande.
+                        static const int kTurnSeconds[] = {0, 120, 300, 600, net::Netplay::kTurnOnDemand};
+                        m_netplay.setTurnMode(kTurnSeconds[std::clamp(m_settings.turnMode, 0, 4)]);
+                        // Tests : EMU_NET_TEST_TURN=n, à tour de rôle avec des tours de n secondes.
+                        if (const char* turn = SDL_getenv("EMU_NET_TEST_TURN"); turn && SDL_atoi(turn) > 0)
+                            m_netplay.setTurnMode(SDL_atoi(turn));
                         ok = m_netplay.hostStart(m_session, error);
                     }
                     if (!ok)
@@ -324,6 +330,19 @@ bool App::init()
     m_online.startFrom = m_options.netTestStart;
     m_input.openConnected();
     m_session.setNickname(m_settings.nickname);
+    // Identifiant de cet émulateur : tiré au hasard une fois pour toutes.
+    if (m_settings.playerId == 0) {
+        m_settings.playerId = (static_cast<unsigned long long>(SDL_rand_bits()) << 32) | SDL_rand_bits() | 1;
+        m_settings.save(dir("settings.ini"));
+    }
+    m_session.setPlayerId(m_settings.playerId);
+    m_online.log.load(dir("online-history.txt").parent_path());
+    {
+        std::vector<net::Ban> bans;
+        for (const BannedPlayer& b : m_online.log.bans())
+            bans.push_back({b.playerId, b.name});
+        m_session.setBans(bans);
+    }
     m_bios.refresh();
     // Succès RetroAchievements : reconnexion avec le jeton enregistré.
     m_achievements.setBadgeDir(dir("achievements"));
@@ -964,6 +983,10 @@ void App::drawUi()
             drawLinkOverlay();
         if (m_netplay.active() || m_link.active())
             drawOnlineStats();
+        if (m_netplay.running() && m_settings.netGraph && !m_menuOpen)
+            drawNetGraph();
+        if (m_netplay.running() && m_netplay.turnMode() && !m_menuOpen)
+            drawTurnBanner();
         if (m_timeMode == TimeMode::Rewinding || m_timeMode == TimeMode::RewindEnd)
             drawRewindTimeline();
         if (m_menuOpen && m_touchEditing) {
@@ -984,7 +1007,8 @@ void App::drawUi()
             bool volumeChanged = false;
                 const ui::OnlineMenu online{m_netplay.active() || m_link.active(), m_settings.voiceMode != 0,
                                         m_voice.selfMuted(), m_settings.netStats, m_achievements.active(),
-                                        touchPadVisible()};
+                                        touchPadVisible(), m_settings.netGraph,
+                                        m_netplay.running() && m_netplay.turnMode() && !m_netplay.spectating()};
             handlePauseAction(m_pauseMenu.draw(m_gameTitle, m_systemName, m_settings.volume, volumeChanged, online));
             if (volumeChanged) {
                 m_audio.setVolume(m_settings.volume);
@@ -1027,6 +1051,24 @@ void App::updateNetwork()
         switch (e.type) {
         case Type::Chat: m_online.chat.push_back({e.author, e.text, false}); break;
         case Type::Joined:
+            if (m_session.isHost()) {
+                // Salon permanent : le code a-t-il changé (nouvelle adresse de la box) ?
+                if (m_settings.salonPermanent && !m_session.viaRelay()) {
+                    if (!m_settings.salonLastCode.empty() && m_settings.salonLastCode != m_session.inviteCode())
+                        m_ui.notify("Votre box a changé d'adresse : le code du salon permanent a changé, renvoyez-le à vos amis");
+                    m_settings.salonLastCode = m_session.inviteCode();
+                    m_settings.save(dir("settings.ini"));
+                }
+                // "Rejouer avec eux" : le même jeu, choisi tout de suite.
+                if (!m_online.pendingGame.empty()) {
+                    if (const Game* game = m_library.find(m_online.pendingGame))
+                        m_context.chooseSalonGame(*game);
+                    m_online.pendingGame.clear();
+                }
+            } else {
+                m_rememberSalon = true; // (son hôte est connu à la première liste des membres)
+            }
+            [[fallthrough]];
         case Type::MemberJoined:
         case Type::GameChanged:
             m_online.chat.push_back({"", e.text, false});
@@ -1164,12 +1206,68 @@ void App::updateNetplay()
         }
     }
 
+    // Historique : une partie commence...
+    if (m_netplay.running() && !m_onlineRecording) {
+        m_onlineRecording = true;
+        m_onlineRecordStart = SDL_GetTicks();
+        m_pingSum = 0;
+        m_pingSamples = 0;
+        m_onlineRecord = {};
+        m_onlineRecord.start = static_cast<long long>(std::time(nullptr));
+        if (const auto& salonGame = m_session.game()) {
+            m_onlineRecord.title = salonGame->title;
+            m_onlineRecord.systemId = salonGame->systemId;
+        }
+        m_onlineRecord.gamePath = toUtf8(m_online.match);
+        m_onlineRecord.role = m_session.isHost() ? 0 : m_netplay.spectating() ? 2 : 1;
+        m_onlineRecord.salonName = m_session.salonName();
+        m_onlineRecord.permanent = m_session.isHost() && m_settings.salonPermanent && !m_session.viaRelay();
+        m_onlineRecord.salonCode = m_session.isHost() ? (m_onlineRecord.permanent ? m_session.inviteCode() : std::string())
+                                                      : m_session.lastCode();
+        m_onlineRecord.turns = m_netplay.turnMode();
+        for (const net::Member& m : m_session.members())
+            if (!m.self)
+                m_onlineRecord.players.push_back(m.name);
+        m_netSamples.clear();
+        m_lastRollbacks = m_netplay.rollbacks();
+    }
+    // ... on note le ping (chaque seconde) et le graphique (4 fois par seconde).
+    if (m_netplay.active()) {
+        const Uint64 now = SDL_GetTicks();
+        int worstPing = -1, worstLoss = -1;
+        for (const net::Member& m : m_session.members()) {
+            if (m.self || (!m_session.isHost() && !m.host))
+                continue;
+            worstPing = std::max(worstPing, m.pingMs);
+            worstLoss = std::max(worstLoss, m.lossPct);
+        }
+        if (m_onlineRecording && worstPing >= 0 && now - m_lastPingSample >= 1000) {
+            m_lastPingSample = now;
+            m_pingSum += worstPing;
+            ++m_pingSamples;
+            m_onlineRecord.pingWorst = std::max(m_onlineRecord.pingWorst, worstPing);
+        }
+        if (now - m_lastNetSample >= 250) {
+            m_lastNetSample = now;
+            NetSample s;
+            s.pingMs = worstPing;
+            s.lossPct = worstLoss;
+            s.rollbacks = std::max(0, m_netplay.rollbacks() - m_lastRollbacks);
+            m_lastRollbacks = m_netplay.rollbacks();
+            s.waiting = !m_netplay.statusText().empty();
+            m_netSamples.push_back(s);
+            if (m_netSamples.size() > 120) // 30 secondes
+                m_netSamples.erase(m_netSamples.begin());
+        }
+    }
+
     // 3. Messages et fin de partie.
     for (const std::string& message : m_netplay.takeMessages()) {
         m_online.chat.push_back({"", message, false});
         m_ui.notify(message);
     }
     if (m_netplay.takeStopped()) {
+        finishOnlineRecord();
         m_input.clearOverride();
         if (m_mode == Mode::Playing) {
             m_pendingReturn = true;
@@ -1407,11 +1505,79 @@ void App::updateServices()
     updateAppUpdates();
 
     updateAchievements();
+    updateOnlineLog();
 
     // Discord.
     m_discord.configure(m_settings.discordPresence,
                         m_settings.discordAppId.empty() ? std::string(kDiscordAppId) : m_settings.discordAppId);
     m_discord.set(discordActivity());
+}
+
+void App::updateOnlineLog()
+{
+    // 1. Membre : retenir le salon rejoint (pour y revenir d'un clic).
+    if (m_rememberSalon && m_session.state() == net::Session::State::InSalon) {
+        for (const net::Member& m : m_session.members())
+            if (m.host) {
+                m_online.log.rememberSalon({m_session.lastCode(), m_session.salonName(), m.name,
+                                            static_cast<long long>(std::time(nullptr))});
+                m_rememberSalon = false;
+            }
+    } else if (m_session.state() != net::Session::State::InSalon) {
+        m_rememberSalon = false;
+    }
+
+    // 2. Dans aucun salon : les salons du réseau local et les salons récents
+    // (par Internet) sont-ils ouverts ? On le dit une fois quand l'un s'ouvre.
+    const bool idle = m_session.state() == net::Session::State::Idle && !m_netplay.active() && !m_link.active();
+    const bool wanted = idle && (m_nav.screen == ui::Screen::Friends || !m_online.log.recent().empty()) && !m_settings.offline;
+    if (!wanted) {
+        if (m_salonWatch.running())
+            m_salonWatch.stop();
+        m_online.openSalons.clear();
+        return;
+    }
+    if (!m_salonWatch.running()) {
+        m_salonWatch.start();
+        std::vector<net::Address> targets;
+        for (const RecentSalon& r : m_online.log.recent())
+            if (const std::optional<net::Invite> invite = net::decodeInvite(r.code); invite && !invite->relay)
+                for (const net::Address& a : invite->candidates)
+                    targets.push_back(a);
+        m_salonWatch.watch(targets);
+    }
+    m_salonWatch.update();
+    m_online.openSalons = m_salonWatch.salons();
+    for (const net::LanSalon& open : m_online.openSalons) {
+        const std::optional<net::Invite> openInvite = net::decodeInvite(open.code);
+        for (const RecentSalon& r : m_online.log.recent()) {
+            const std::optional<net::Invite> invite = net::decodeInvite(r.code);
+            if (!invite || !openInvite || invite->session != openInvite->session)
+                continue;
+            if (std::find(m_announcedSalons.begin(), m_announcedSalons.end(), open.code) == m_announcedSalons.end()) {
+                m_announcedSalons.push_back(open.code);
+                m_ui.notify(open.host + " a ouvert « " + open.name + " » : rejoignez-le depuis Amis");
+            }
+        }
+    }
+    // Un salon refermé pourra être annoncé de nouveau.
+    std::erase_if(m_announcedSalons, [&](const std::string& code) {
+        return std::none_of(m_online.openSalons.begin(), m_online.openSalons.end(),
+                            [&](const net::LanSalon& s) { return s.code == code; });
+    });
+}
+
+void App::finishOnlineRecord()
+{
+    if (!m_onlineRecording)
+        return;
+    m_onlineRecording = false;
+    m_onlineRecord.seconds = static_cast<int>((SDL_GetTicks() - m_onlineRecordStart) / 1000);
+    m_onlineRecord.pingAverage = m_pingSamples > 0 ? static_cast<int>(m_pingSum / m_pingSamples) : -1;
+    m_onlineRecord.desyncs = m_netplay.desyncs();
+    // Une partie de moins de 20 s (lancée par erreur) n'est pas retenue.
+    if (m_onlineRecord.seconds >= 20)
+        m_online.log.addGame(m_onlineRecord);
 }
 
 bool App::playingOnline() const
@@ -1600,7 +1766,8 @@ void App::updateNetTest(const net::Session::Event* event)
             if (!relayCode.empty())
                 m_session.hostViaRelay("Salon de test", m_options.netTestPassword, relayCode);
             else
-                m_session.host("Salon de test", m_options.netTestPassword);
+                m_session.host("Salon de test", m_options.netTestPassword,
+                               m_settings.salonPermanent ? m_settings.salonSession : 0);
         }
         if (m_session.state() == net::Session::State::Hosting && !m_netTestCodeWritten) {
             std::ofstream(m_options.netTestHost) << m_session.inviteCode();
@@ -1662,7 +1829,8 @@ void App::updateNetTest(const net::Session::Event* event)
                 m_netTestQuitAt = now + 1500;
             }
         }
-        if (!m_netTestQuitAt && m_netTestHellos >= m_options.netTestExpect && gameDone && m_options.netTestPlayFrames == 0) {
+        if (!m_netTestQuitAt && m_netTestHellos >= m_options.netTestExpect && gameDone && m_options.netTestPlayFrames == 0 &&
+            (!SDL_getenv("EMU_TEST_LINKTEST") || !m_session.linkTestResults().empty())) {
             m_session.sendChat("salut");
             SDL_Log("TEST RÉSEAU : hôte OK, %d ami(s) dans le salon", friends);
             m_netTestQuitAt = now + 2000; // le temps que "salut" arrive
@@ -1910,6 +2078,108 @@ void App::drawOnlineStats()
         draw::text(dl, ImVec2(min.x + px(30.0f), min.y + (px(26.0f) - ts.y) / 2), theme::Weight::Bold, 12.0f, theme::Surface,
                    muted);
     }
+}
+
+// En bas à droite : le ping (ligne) et les retours en arrière (barres) des
+// 30 dernières secondes, pour comprendre pourquoi une partie saccade.
+void App::drawNetGraph()
+{
+    using theme::px;
+    ImDrawList* dl = ImGui::GetForegroundDrawList();
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    const ImVec2 size(px(300.0f), px(150.0f));
+    const ImVec2 min(vp->Pos.x + vp->Size.x - size.x - px(16.0f), vp->Pos.y + vp->Size.y - size.y - px(16.0f));
+    const ImVec2 max(min.x + size.x, min.y + size.y);
+    draw::rect(dl, min, max, theme::withAlpha(theme::Ink, 200), px(14.0f));
+
+    // Les valeurs du moment.
+    const NetSample last = m_netSamples.empty() ? NetSample{} : m_netSamples.back();
+    int rollbacksPerSecond = 0;
+    for (size_t i = m_netSamples.size() >= 4 ? m_netSamples.size() - 4 : 0; i < m_netSamples.size(); ++i)
+        rollbacksPerSecond += m_netSamples[i].rollbacks;
+    const std::string title(lang::tr("Connexion"));
+    draw::text(dl, ImVec2(min.x + px(12.0f), min.y + px(8.0f)), theme::Weight::ExtraBold, 13.0f, theme::Surface, title);
+    std::string values = (last.pingMs >= 0 ? std::to_string(last.pingMs) + " ms" : std::string("…"));
+    if (last.lossPct >= 0)
+        values += "  ·  " + std::to_string(last.lossPct) + " % " + std::string(lang::tr("de pertes"));
+    const ImVec2 vs = draw::measure(theme::Weight::Bold, 12.0f, values);
+    draw::text(dl, ImVec2(max.x - vs.x - px(12.0f), min.y + px(9.0f)), theme::Weight::Bold, 12.0f, theme::rgb(0x93C5FD), values);
+
+    // La zone du graphique.
+    const ImVec2 gmin(min.x + px(12.0f), min.y + px(32.0f));
+    const ImVec2 gmax(max.x - px(12.0f), max.y - px(30.0f));
+    const float gw = gmax.x - gmin.x, gh = gmax.y - gmin.y;
+    // Échelle du ping : 100 ms, ou plus si besoin (par paliers de 100).
+    int top = 100;
+    for (const NetSample& s : m_netSamples)
+        while (s.pingMs > top)
+            top += 100;
+    for (int i = 1; i <= 3; ++i) {
+        const float y = gmax.y - gh * i / 4.0f;
+        dl->AddLine(ImVec2(gmin.x, y), ImVec2(gmax.x, y), theme::withAlpha(theme::Surface, 30), px(1.0f));
+    }
+    const std::string topLabel = std::to_string(top) + " ms";
+    draw::text(dl, ImVec2(gmin.x, gmin.y - px(2.0f)), theme::Weight::Medium, 10.0f, theme::withAlpha(theme::Surface, 120), topLabel);
+    constexpr int kSamples = 120;
+    const float step = gw / (kSamples - 1);
+    const size_t first = m_netSamples.size();
+    // Barres : retours en arrière (orange) et attentes (rouge).
+    for (size_t i = 0; i < m_netSamples.size(); ++i) {
+        const NetSample& s = m_netSamples[i];
+        const float x = gmax.x - (first - 1 - i) * step;
+        if (s.waiting)
+            dl->AddRectFilled(ImVec2(x - step / 2, gmin.y), ImVec2(x + step / 2, gmax.y), IM_COL32(0xF8, 0x71, 0x71, 70));
+        if (s.rollbacks > 0) {
+            const float h = std::min(gh * 0.5f, gh * 0.08f * s.rollbacks);
+            dl->AddRectFilled(ImVec2(x - step * 0.4f, gmax.y - h), ImVec2(x + step * 0.4f, gmax.y), IM_COL32(0xFB, 0xBF, 0x24, 200));
+        }
+    }
+    // Ligne : le ping.
+    std::vector<ImVec2> points;
+    for (size_t i = 0; i < m_netSamples.size(); ++i) {
+        if (m_netSamples[i].pingMs < 0)
+            continue;
+        const float x = gmax.x - (first - 1 - i) * step;
+        points.push_back(ImVec2(x, gmax.y - gh * std::min(1.0f, m_netSamples[i].pingMs / static_cast<float>(top))));
+    }
+    if (points.size() >= 2)
+        dl->AddPolyline(points.data(), static_cast<int>(points.size()), theme::rgb(0x60A5FA), 0, px(2.0f));
+
+    // Légende.
+    float lx = min.x + px(12.0f);
+    const float ly = max.y - px(22.0f);
+    auto legend = [&](ImU32 color, const std::string& label) {
+        dl->AddRectFilled(ImVec2(lx, ly + px(4.0f)), ImVec2(lx + px(10.0f), ly + px(12.0f)), color, px(2.0f));
+        draw::text(dl, ImVec2(lx + px(14.0f), ly), theme::Weight::Medium, 11.0f, theme::withAlpha(theme::Surface, 200), label);
+        lx += px(14.0f) + draw::measure(theme::Weight::Medium, 11.0f, label).x + px(12.0f);
+    };
+    legend(theme::rgb(0x60A5FA), std::string(lang::tr("Ping")));
+    legend(IM_COL32(0xFB, 0xBF, 0x24, 255), std::to_string(rollbacksPerSecond) + " " + std::string(lang::tr("retours/s")));
+    legend(IM_COL32(0xF8, 0x71, 0x71, 160), std::string(lang::tr("Attente")));
+}
+
+// À tour de rôle : en bas au centre, à qui la manette (et le temps qui reste).
+void App::drawTurnBanner()
+{
+    using theme::px;
+    ImDrawList* dl = ImGui::GetForegroundDrawList();
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    const bool mine = m_netplay.myTurn();
+    std::string text = mine ? std::string(lang::tr("À vous de jouer !"))
+                            : std::string(lang::tr("Au tour de")) + " " + m_netplay.turnName();
+    if (const int left = m_netplay.turnSecondsLeft(); left >= 0) {
+        char clock[16];
+        std::snprintf(clock, sizeof(clock), "  ·  %d:%02d", left / 60, left % 60);
+        text += clock;
+    } else if (mine) {
+        text += "  ·  " + std::string(lang::tr("menu pause > Passer la main"));
+    }
+    const ImVec2 ts = draw::measure(theme::Weight::Bold, 14.0f, text);
+    const ImVec2 size(ts.x + px(40.0f), px(38.0f));
+    const ImVec2 min(vp->Pos.x + (vp->Size.x - size.x) / 2, vp->Pos.y + vp->Size.y - size.y - px(18.0f));
+    draw::rect(dl, min, ImVec2(min.x + size.x, min.y + size.y),
+               mine ? theme::withAlpha(theme::Accent, 230) : theme::withAlpha(theme::Ink, 200), size.y / 2);
+    draw::text(dl, ImVec2(min.x + px(20.0f), min.y + (size.y - ts.y) / 2), theme::Weight::Bold, 14.0f, theme::Surface, text);
 }
 
 bool App::launch(const fs::path& corePath, const fs::path& romPath, const fs::path& state, bool netplay, bool keepSave)
@@ -2433,6 +2703,14 @@ void App::handlePauseAction(ui::PauseAction action)
     case PauseAction::ToggleNetStats:
         m_settings.netStats = !m_settings.netStats;
         m_settings.save(dir("settings.ini"));
+        break;
+    case PauseAction::ToggleNetGraph:
+        m_settings.netGraph = !m_settings.netGraph;
+        m_settings.save(dir("settings.ini"));
+        break;
+    case PauseAction::PassTurn:
+        m_netplay.passTurn(m_session);
+        setMenuOpen(false);
         break;
     }
 }

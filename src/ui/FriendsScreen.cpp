@@ -147,6 +147,58 @@ std::string linkText(const net::Member& m)
     return t;
 }
 
+// Les fenêtres de l'écran : centrées, coins arrondis (comme celles de la fiche).
+bool beginModal(const char* id, float width)
+{
+    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(px(width), 0.0f));
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, theme::Surface);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, px(28.0f, 28.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, px(28.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 0.0f);
+    if (ImGui::BeginPopupModal(id, nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize))
+        return true;
+    ImGui::PopStyleVar(3);
+    ImGui::PopStyleColor();
+    return false;
+}
+
+void endModal()
+{
+    ImGui::EndPopup();
+    ImGui::PopStyleVar(3);
+    ImGui::PopStyleColor();
+}
+
+// Le numéro de salon d'un code (pour reconnaître un salon récent rouvert).
+uint32_t sessionOf(const std::string& code)
+{
+    const std::optional<net::Invite> invite = net::decodeInvite(code);
+    return invite ? invite->session : 0;
+}
+
+// Les bannis du salon, enregistrés dans le dossier des données.
+void saveBans(UiContext& ctx)
+{
+    std::vector<BannedPlayer> bans;
+    for (const net::Ban& b : ctx.session.bans())
+        bans.push_back({b.playerId, b.name});
+    ctx.online.log.setBans(bans);
+}
+
+// "Lou, Max et 2 autres"
+std::string playersText(const std::vector<std::string>& players)
+{
+    std::string text;
+    const size_t shown = std::min<size_t>(players.size(), 3);
+    for (size_t i = 0; i < shown; ++i)
+        text += (i ? ", " : "") + players[i];
+    if (players.size() > shown)
+        text += " +" + std::to_string(players.size() - shown);
+    return text;
+}
+
 std::string lower(std::string s)
 {
     for (char& c : s)
@@ -186,23 +238,29 @@ void FriendsScreen::drawStart(UiContext& ctx, float inner)
         if (m_useRelay)
             textField("##relayCode", m_relayCode, sizeof(m_relayCode), "Code du relais de votre ami (RLY-...)", 0.0f);
     }
+    // Salon permanent : le même code à chaque fois (pas par un relais, dont
+    // l'adresse est celle de l'ami qui le fait tourner).
+    if (!m_useRelay) {
+        const ImVec2 r = ImGui::GetCursorPos();
+        text("Salon permanent", 13.0f, Weight::Bold);
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() - px(6.0f));
+        text("Le même code à chaque fois : vos amis le gardent", 12.0f, Weight::Medium, theme::Muted);
+        const ImVec2 after = ImGui::GetCursorPos();
+        ImGui::SetCursorPos(ImVec2(r.x + inner - px(46.0f), r.y + px(4.0f)));
+        if (toggle("##permanent", &ctx.settings.salonPermanent)) {
+            if (ctx.settings.salonPermanent && ctx.settings.salonSession == 0)
+                ctx.settings.salonSession = (SDL_rand_bits() & 0xFFFFFF) | 1; // tiré une fois pour toutes
+            ctx.settingsChanged();
+        }
+        ImGui::SetCursorPos(after);
+    }
     if (button("Créer le salon", {.style = ButtonStyle::Primary, .icon = draw::Icon::Plus, .height = 46.0f, .width = -1.0f,
-                                  .disabled = m_useRelay && m_relayCode[0] == '\0'})) {
-        session.setNickname(ctx.settings.nickname);
-        ctx.online.chat.clear();
-        if (m_useRelay)
-            session.hostViaRelay(m_salonName, m_hostPassword, m_relayCode);
-        else
-            session.host(m_salonName, m_hostPassword);
-    }
-    // Les salons ouverts sur le même réseau (même box, ce PC) : un clic suffit.
-    space(16.0f);
-    overline("SUR VOTRE RÉSEAU");
-    if (m_lan.salons().empty()) {
-        textWrapped("Aucun salon ouvert sur votre réseau pour l'instant. Ceux de la même box apparaissent ici tout seuls.",
-                    12.0f, Weight::Medium, theme::Muted, inner);
-    }
-    for (const net::LanSalon& salon : m_lan.salons()) {
+                                  .disabled = m_useRelay && m_relayCode[0] == '\0'}))
+        hostSalon(ctx);
+    drawRecent(ctx, inner);
+    for (const net::LanSalon& salon : ctx.online.openSalons) {
+        if (!salon.local)
+            continue;
         ImGui::PushID(salon.code.c_str());
         const ImVec2 p = ImGui::GetCursorScreenPos();
         const float h = px(58.0f);
@@ -223,9 +281,7 @@ void FriendsScreen::drawStart(UiContext& ctx, float inner)
         if (button("Rejoindre", {.style = ButtonStyle::Primary, .height = 36.0f, .width = 110.0f, .fontSize = 13.0f})) {
             std::snprintf(m_code, sizeof(m_code), "%s", salon.code.c_str());
             if (!salon.password || m_joinPassword[0] != '\0') {
-                session.setNickname(ctx.settings.nickname);
-                ctx.online.chat.clear();
-                session.join(m_code, m_joinPassword);
+                joinSalon(ctx, salon.code);
             } else {
                 ctx.notify("Ce salon a un mot de passe : tapez-le ci-dessous, puis Rejoindre");
             }
@@ -267,6 +323,97 @@ void FriendsScreen::drawStart(UiContext& ctx, float inner)
         if (button("Fermer le relais", {.style = ButtonStyle::Ghost, .icon = draw::Icon::Close, .height = 40.0f}))
             relayServer.stop();
     }
+}
+
+void FriendsScreen::joinSalon(UiContext& ctx, const std::string& code)
+{
+    std::snprintf(m_code, sizeof(m_code), "%s", code.c_str());
+    ctx.session.setNickname(ctx.settings.nickname);
+    ctx.online.chat.clear();
+    ctx.session.join(m_code, m_joinPassword);
+}
+
+void FriendsScreen::hostSalon(UiContext& ctx)
+{
+    net::Session& session = ctx.session;
+    session.setNickname(ctx.settings.nickname);
+    ctx.online.chat.clear();
+    if (m_useRelay) {
+        session.hostViaRelay(m_salonName, m_hostPassword, m_relayCode);
+        return;
+    }
+    if (ctx.settings.salonPermanent) {
+        // Le salon permanent garde son nom d'une fois sur l'autre.
+        if (m_salonName[0] != '\0' && ctx.settings.salonName != m_salonName) {
+            ctx.settings.salonName = m_salonName;
+            ctx.settingsChanged();
+        }
+        if (ctx.settings.salonSession == 0) {
+            ctx.settings.salonSession = (SDL_rand_bits() & 0xFFFFFF) | 1;
+            ctx.settingsChanged();
+        }
+        session.host(m_salonName, m_hostPassword, ctx.settings.salonSession);
+    } else {
+        session.host(m_salonName, m_hostPassword);
+    }
+}
+
+// Les salons déjà rejoints : un clic pour y revenir, et un point vert quand
+// leur hôte les a rouverts (salon permanent). Puis ceux du réseau local.
+void FriendsScreen::drawRecent(UiContext& ctx, float inner)
+{
+    const auto& recent = ctx.online.log.recent();
+    if (!recent.empty()) {
+        space(16.0f);
+        overline("SALONS RÉCENTS");
+        for (size_t i = 0; i < recent.size(); ++i) {
+            const RecentSalon& salon = recent[i];
+            const uint32_t id = sessionOf(salon.code);
+            const bool open = id != 0 && std::any_of(ctx.online.openSalons.begin(), ctx.online.openSalons.end(),
+                                                     [&](const net::LanSalon& s) { return sessionOf(s.code) == id; });
+            ImGui::PushID(static_cast<int>(i));
+            const ImVec2 p = ImGui::GetCursorScreenPos();
+            const float h = px(58.0f);
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            draw::rect(dl, p, ImVec2(p.x + inner, p.y + h), theme::SurfaceAlt, px(14.0f), theme::Hairline);
+            const float bw = px(110.0f), closeW = px(36.0f);
+            const float textW = inner - bw - closeW - px(34.0f);
+            float x = p.x + px(14.0f);
+            if (open) {
+                dl->AddCircleFilled(ImVec2(x + px(4.0f), p.y + px(19.0f)), px(4.0f), theme::rgb(0x22C55E));
+                x += px(14.0f);
+            }
+            draw::textEllipsis(dl, ImVec2(x, p.y + px(10.0f)), Weight::Bold, 14.0f, theme::Ink,
+                               salon.name.empty() ? salon.code : salon.name, textW - (x - p.x - px(14.0f)));
+            std::string info = (salon.host.empty() ? std::string() : salon.host + " · ") +
+                               (open ? std::string(lang::tr("Ouvert maintenant")) : formatAgo(salon.lastJoined));
+            draw::textEllipsis(dl, ImVec2(p.x + px(14.0f), p.y + px(31.0f)), Weight::Medium, 12.0f,
+                               open ? theme::Success : theme::Muted, info, textW);
+            ImGui::SetCursorScreenPos(ImVec2(p.x + inner - bw - closeW - px(14.0f), p.y + px(11.0f)));
+            if (button("Rejoindre", {.style = open ? ButtonStyle::Primary : ButtonStyle::Outline, .height = 36.0f,
+                                     .width = 110.0f, .fontSize = 13.0f,
+                                     .tooltip = open ? nullptr : "Pas de réponse pour l'instant : l'hôte n'a peut-être pas "
+                                                                 "rouvert son salon"}))
+                joinSalon(ctx, salon.code);
+            ImGui::SetCursorScreenPos(ImVec2(p.x + inner - closeW - px(8.0f), p.y + px(13.0f)));
+            bool forget = iconButton("##forget", draw::Icon::Close, ButtonStyle::Ghost, 32.0f, "Retirer de la liste");
+            ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + h + px(8.0f)));
+            ImGui::Dummy(ImVec2(inner, 0.0f));
+            ImGui::PopID();
+            if (forget) {
+                ctx.online.log.forgetSalon(i);
+                break;
+            }
+        }
+    }
+    // Les salons ouverts sur le même réseau (même box, ce PC) : un clic suffit.
+    space(16.0f);
+    overline("SUR VOTRE RÉSEAU");
+    const bool anyLocal = std::any_of(ctx.online.openSalons.begin(), ctx.online.openSalons.end(),
+                                      [](const net::LanSalon& s) { return s.local; });
+    if (!anyLocal)
+        textWrapped("Aucun salon ouvert sur votre réseau pour l'instant. Ceux de la même box apparaissent ici tout seuls.",
+                    12.0f, Weight::Medium, theme::Muted, inner);
 }
 
 // --- Membres ------------------------------------------------------------------------
@@ -343,13 +490,40 @@ void FriendsScreen::drawMembers(UiContext& ctx, float width)
                 voice.setMemberMuted(m.id, !muted);
         }
         if (canKick) {
+            // Retirer (il peut revenir) ou bannir (il ne peut plus revenir).
             ImGui::SetCursorScreenPos(ImVec2(p.x + width - px(44.0f), p.y + (h - px(32.0f)) / 2));
-            if (iconButton("##kick", draw::Icon::Close, ButtonStyle::Ghost, 32.0f, "Retirer du salon"))
-                session.kick(m.id);
+            if (iconButton("##kick", draw::Icon::Close, ButtonStyle::Ghost, 32.0f, "Retirer ou bannir"))
+                ImGui::OpenPopup("##memberMenu");
+            ImGui::PushStyleColor(ImGuiCol_PopupBg, theme::Surface);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, px(10.0f, 10.0f));
+            ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, px(16.0f));
+            if (ImGui::BeginPopup("##memberMenu")) {
+                text(m.name, 13.0f, Weight::ExtraBold);
+                if (button("Retirer du salon", {.style = ButtonStyle::Ghost, .icon = draw::Icon::Close, .height = 38.0f,
+                                                .width = 240.0f, .tooltip = "Il pourra revenir avec le code"})) {
+                    session.kick(m.id);
+                    ImGui::CloseCurrentPopup();
+                }
+                if (button("Bannir", {.style = ButtonStyle::Danger, .icon = draw::Icon::Trash, .height = 38.0f, .width = 240.0f,
+                                      .tooltip = "Il ne pourra plus entrer dans vos salons, même avec le code"})) {
+                    session.ban(m.id);
+                    saveBans(ctx);
+                    ImGui::CloseCurrentPopup();
+                }
+                ImGui::EndPopup();
+            }
+            ImGui::PopStyleVar(2);
+            ImGui::PopStyleColor();
         }
         ImGui::SetCursorScreenPos(p);
         ImGui::Dummy(ImVec2(width, h - px(4.0f)));
         ImGui::PopID();
+    }
+    // Hôte : les personnes bannies (pour en débannir une).
+    if (session.isHost() && !session.bans().empty()) {
+        const std::string label = std::string(lang::tr("Personnes bannies")) + " (" + std::to_string(session.bans().size()) + ")";
+        if (link(label.c_str(), 12.0f))
+            m_openBans = true;
     }
 }
 
@@ -414,6 +588,10 @@ void FriendsScreen::drawSalon(UiContext& ctx, float width, float height)
         codeBox("invite", session.inviteCode(), inner);
         if (m_hostPassword[0] != '\0')
             text("Donnez aussi le mot de passe à vos amis.", 12.0f, Weight::SemiBold, theme::Muted);
+        if (ctx.settings.salonPermanent && !session.viaRelay())
+            textWrapped("Salon permanent : ce code reste le même d'une fois sur l'autre (tant que l'adresse de votre box ne "
+                        "change pas).",
+                        12.0f, Weight::SemiBold, theme::Success, inner);
         // Le code complet (toutes les adresses) : pour Tailscale et les
         // réseaux où le code court ne suffit pas.
         if (link(m_showFullCode ? "Masquer le code complet" : "Le code ne marche pas ? Code complet", 12.0f))
@@ -480,7 +658,9 @@ void FriendsScreen::drawGame(UiContext& ctx, float width, float height)
 
     // Jaquette : la nôtre si on a le jeu, sinon un emplacement neutre.
     const ImVec2 p = ImGui::GetCursorScreenPos();
-    const float coverH = height - px(44.0f);
+    // (Plafonnée : une carte plus haute, avec plus d'options, ne doit pas
+    // élargir la jaquette aux dépens de la colonne de texte.)
+    const float coverH = std::min(height - px(44.0f), px(300.0f));
     const float coverW = coverH * 0.75f;
     const Game* local = ctx.online.match.empty() ? nullptr : ctx.library.find(ctx.online.match);
     if (local) {
@@ -596,6 +776,30 @@ void FriendsScreen::drawGame(UiContext& ctx, float width, float height)
         }
         textWrapped(explain, 12.0f, Weight::Medium, missingSave ? theme::Warning : theme::Muted, textW);
     }
+    // Hôte, console partagée : tous ensemble, ou chacun son tour (une seule
+    // manette qui passe d'un joueur à l'autre, pour les jeux à un joueur).
+    if (host && game && !game->link) {
+        space(6.0f);
+        static const char* const together[] = {"Tous ensemble", "Chacun son tour"};
+        int turns = ctx.settings.turnMode > 0 ? 1 : 0;
+        if (segmented("##turns", together, &turns)) {
+            ctx.settings.turnMode = turns ? 2 : 0; // (5 min par défaut)
+            ctx.settingsChanged();
+        }
+        if (ctx.settings.turnMode > 0) {
+            space(4.0f);
+            static const char* const lengths[] = {"2 min", "5 min", "10 min", "À la demande"};
+            int length = std::clamp(ctx.settings.turnMode - 1, 0, 3);
+            if (segmented("##turnLength", lengths, &length)) {
+                ctx.settings.turnMode = length + 1;
+                ctx.settingsChanged();
+            }
+            textWrapped(ctx.settings.turnMode == 4
+                            ? "Une seule manette, qui passe au suivant quand celui qui joue le décide (menu pause)."
+                            : "Une seule manette, qui passe d'un joueur à l'autre à chaque tour. Les autres regardent.",
+                        12.0f, Weight::Medium, theme::Muted, textW);
+        }
+    }
     space(4.0f);
     if (host) {
         if (button(game ? "Changer de jeu" : "Choisir le jeu", {.style = game ? ButtonStyle::Outline : ButtonStyle::Primary,
@@ -657,6 +861,11 @@ void FriendsScreen::drawGame(UiContext& ctx, float width, float height)
         if (q == net::LinkQuality::Poor)
             textWrapped("Connexion difficile : la partie risque de ramer. Un câble Ethernet aide souvent plus que le Wi-Fi.",
                         12.0f, Weight::Medium, theme::Warning, textW);
+        // 10 secondes au rythme d'une vraie partie, avant de lancer.
+        if (link("Tester : peut-on jouer ensemble ?", 12.0f)) {
+            session.startLinkTest();
+            m_openLinkTest = true;
+        }
     }
     if (!host && game)
         text("La partie démarrera chez vous automatiquement.", 12.0f, Weight::Medium, theme::Muted);
@@ -894,8 +1103,13 @@ void FriendsScreen::drawChat(UiContext& ctx, float width, float height)
 
 void FriendsScreen::drawHelp(UiContext& ctx, float width)
 {
-    // Les explications laissent la place au résultat du test de connexion.
-    if (!m_test.running() && !m_test.done()) {
+    // Les parties en ligne déjà jouées, à la place des explications.
+    if (!ctx.online.log.games().empty() && !m_test.running() && !m_test.done()) {
+        // (Aussi haute que ses parties, jusqu'à 4 lignes ; au-delà elle défile.)
+        const float rows = static_cast<float>(std::min<size_t>(ctx.online.log.games().size(), 4));
+        drawHistory(ctx, width, px(112.0f + rows * 70.0f));
+        space(14.0f);
+    } else if (!m_test.running() && !m_test.done()) {
         beginCard("##how", ImVec2(width, px(250.0f)), 24.0f);
         const float inner = ImGui::GetContentRegionAvail().x;
         text("Comment ça marche", 18.0f, Weight::ExtraBold);
@@ -1015,6 +1229,204 @@ void FriendsScreen::drawConnectionTest(UiContext& ctx, float width, float height
     endCard();
 }
 
+// --- Parties en ligne passées ------------------------------------------------------
+
+void FriendsScreen::replay(UiContext& ctx, const OnlineGame& game)
+{
+    if (ctx.session.state() != State::Idle) {
+        ctx.notify("Quittez d'abord votre salon pour en rejoindre un autre");
+        return;
+    }
+    if (game.role != 0) {
+        // J'étais invité : je retourne dans son salon (s'il l'a rouvert).
+        joinSalon(ctx, game.salonCode);
+        return;
+    }
+    // J'étais l'hôte : le même salon, avec le même jeu choisi d'office. Un
+    // salon permanent garde son code : mes amis le voient s'ouvrir.
+    std::snprintf(m_salonName, sizeof(m_salonName), "%s", game.salonName.c_str());
+    m_useRelay = false;
+    ctx.online.pendingGame = fromUtf8(game.gamePath);
+    if (game.permanent && !ctx.settings.salonPermanent) {
+        ctx.settings.salonPermanent = true;
+        ctx.settingsChanged();
+    }
+    hostSalon(ctx);
+    if (!game.permanent && !game.players.empty())
+        ctx.notify("Nouveau code : envoyez-le à " + playersText(game.players) + " dès qu'il s'affiche");
+}
+
+void FriendsScreen::drawHistory(UiContext& ctx, float width, float height)
+{
+    beginCard("##history", ImVec2(width, height), 22.0f);
+    const float inner = ImGui::GetContentRegionAvail().x;
+    text("Parties en ligne", 18.0f, Weight::ExtraBold);
+    ImGui::SetCursorPosY(ImGui::GetCursorPosY() - px(6.0f));
+    text("Avec qui, à quoi, et la qualité de la connexion.", 13.0f, Weight::Medium, theme::Muted);
+    space(4.0f);
+    ImGui::BeginChild("##historyList", ImVec2(inner, ImGui::GetContentRegionAvail().y), ImGuiChildFlags_None,
+                      ImGuiWindowFlags_NoBackground);
+    const float w = ImGui::GetContentRegionAvail().x;
+    const auto& games = ctx.online.log.games();
+    for (size_t i = 0; i < games.size(); ++i) {
+        const OnlineGame& g = games[i];
+        ImGui::PushID(static_cast<int>(i));
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        const float h = px(62.0f);
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        draw::rect(dl, p, ImVec2(p.x + w, p.y + h), theme::SurfaceAlt, px(14.0f));
+        const float bw = px(120.0f);
+        const float textW = w - bw - px(36.0f);
+        // Le jeu, puis : avec qui · combien de temps · quand · rôle.
+        std::string title = g.title.empty() ? std::string(lang::tr("Partie en ligne")) : g.title;
+        if (g.turns)
+            title += " · " + std::string(lang::tr("à tour de rôle"));
+        draw::textEllipsis(dl, ImVec2(p.x + px(14.0f), p.y + px(10.0f)), Weight::Bold, 14.0f, theme::Ink, title, textW);
+        static const char* const roles[] = {"Hôte", "Joueur", "Spectateur"};
+        std::string info = std::string(lang::tr("Avec")) + " " + playersText(g.players) + " · " + formatDuration(g.seconds) +
+                           " · " + formatAgo(g.start) + " · " + std::string(lang::tr(roles[std::clamp(g.role, 0, 2)]));
+        if (g.pingAverage >= 0)
+            info += " · " + std::to_string(g.pingAverage) + " ms";
+        if (g.desyncs > 0)
+            info += " · " + std::to_string(g.desyncs) + " " + std::string(lang::tr("resynchro."));
+        draw::textEllipsis(dl, ImVec2(p.x + px(14.0f), p.y + px(33.0f)), Weight::Medium, 12.0f, theme::Muted, info, textW);
+        // Rejouer avec eux : l'hôte rouvre son salon avec ce jeu, l'invité
+        // retourne dans celui de l'hôte.
+        const bool canReplay = g.role == 0 || !g.salonCode.empty();
+        ImGui::SetCursorScreenPos(ImVec2(p.x + w - bw - px(12.0f), p.y + px(13.0f)));
+        if (button("Rejouer", {.style = ButtonStyle::Outline, .icon = draw::Icon::Users, .height = 36.0f, .width = 120.0f,
+                               .fontSize = 13.0f, .disabled = !canReplay,
+                               .tooltip = g.role == 0 ? (g.permanent ? "Rouvre votre salon permanent avec ce jeu : vos amis "
+                                                                       "le voient s'ouvrir"
+                                                                     : "Rouvre un salon avec ce jeu (nouveau code à leur envoyer)")
+                                                      : "Retourne dans le salon de l'hôte (s'il l'a rouvert)"}))
+            replay(ctx, g);
+        ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + h + px(8.0f)));
+        ImGui::Dummy(ImVec2(w, 0.0f));
+        ImGui::PopID();
+    }
+    ImGui::EndChild();
+    endCard();
+}
+
+// --- Peut-on jouer ensemble ? --------------------------------------------------------
+
+void FriendsScreen::drawLinkTest(UiContext& ctx)
+{
+    net::Session& session = ctx.session;
+    if (m_openLinkTest) {
+        ImGui::OpenPopup("##linkTest");
+        m_openLinkTest = false;
+    }
+    if (!beginModal("##linkTest", 600.0f))
+        return;
+    const float width = ImGui::GetContentRegionAvail().x;
+    text("Peut-on jouer ensemble ?", 22.0f, Weight::ExtraBold);
+    textWrapped("10 secondes de mesure au rythme d'une vraie partie (60 envois par seconde).", 13.0f, Weight::Medium,
+                theme::Muted, width);
+    space(8.0f);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (session.linkTestRunning()) {
+        // Barre de progression.
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        const float h = px(10.0f);
+        draw::rect(dl, p, ImVec2(p.x + width, p.y + h), theme::Track, h / 2);
+        draw::rect(dl, p, ImVec2(p.x + width * session.linkTestProgress(), p.y + h), theme::Accent, h / 2);
+        ImGui::Dummy(ImVec2(width, h));
+        space(4.0f);
+        text("Mesure en cours…", 13.0f, Weight::SemiBold, theme::Accent);
+    } else if (session.linkTestResults().empty()) {
+        text(session.inSalon() ? "Personne à tester pour l'instant." : "Le salon est fermé.", 13.0f, Weight::Medium,
+             theme::Muted);
+    } else {
+        for (const net::LinkTest& t : session.linkTestResults()) {
+            const net::LinkVerdict v = net::verdictOf(t);
+            const ImU32 color = v.level == 0   ? theme::Success
+                                : v.level == 1 ? theme::Success
+                                : v.level == 2 ? theme::Accent
+                                : v.level == 3 ? theme::Warning
+                                               : theme::Danger;
+            const ImVec2 p = ImGui::GetCursorScreenPos();
+            const float h = px(108.0f);
+            draw::rect(dl, p, ImVec2(p.x + width, p.y + h), theme::SurfaceAlt, px(16.0f));
+            draw::text(dl, ImVec2(p.x + px(16.0f), p.y + px(12.0f)), Weight::ExtraBold, 15.0f, theme::Ink, t.name);
+            const std::string verdict(lang::tr(v.title));
+            const ImVec2 vs = draw::measure(Weight::ExtraBold, 14.0f, verdict);
+            draw::text(dl, ImVec2(p.x + width - vs.x - px(16.0f), p.y + px(13.0f)), Weight::ExtraBold, 14.0f, color, verdict);
+            std::string line = std::string(lang::tr(net::pathLabel(t.path)));
+            if (t.averageMs >= 0) {
+                line += " · " + std::string(lang::tr("ping")) + " " + std::to_string(t.averageMs) + " ms";
+                line += " · " + std::string(lang::tr("variation")) + " ±" + std::to_string(t.jitterMs) + " ms";
+            }
+            line += " · " + std::to_string(t.lossPct) + " % " + std::string(lang::tr("de pertes"));
+            if (v.level < 4)
+                line += " · " + std::string(lang::tr("délai conseillé")) + " " + std::to_string(v.delayFrames) + " " +
+                        std::string(lang::tr(v.delayFrames > 1 ? "images" : "image"));
+            draw::textEllipsis(dl, ImVec2(p.x + px(16.0f), p.y + px(38.0f)), Weight::Medium, 12.0f, theme::Muted, line,
+                               width - px(32.0f));
+            ImGui::SetCursorScreenPos(ImVec2(p.x + px(16.0f), p.y + px(60.0f)));
+            textWrapped(v.advice, 12.0f, Weight::Medium, theme::Body, width - px(32.0f));
+            ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + h + px(8.0f)));
+            ImGui::Dummy(ImVec2(width, 0.0f));
+        }
+        if (!session.isHost())
+            textWrapped("Vous mesurez votre liaison avec l'hôte : c'est lui qui relaie la partie aux autres.", 12.0f,
+                        Weight::Medium, theme::Muted, width);
+    }
+    space(8.0f);
+    const float buttonsW = px(130.0f + 10.0f + 110.0f);
+    ImGui::SetCursorPosX(ImGui::GetStyle().WindowPadding.x + width - buttonsW);
+    if (button("Relancer##linkTest", {.style = ButtonStyle::Outline, .icon = draw::Icon::Refresh, .width = 130.0f,
+                                      .disabled = session.linkTestRunning() || !session.inSalon()}))
+        session.startLinkTest();
+    sameLine();
+    if (button("Fermer##linkTest", {.style = ButtonStyle::Primary, .width = 110.0f}) || ImGui::IsKeyPressed(ImGuiKey_Escape))
+        ImGui::CloseCurrentPopup();
+    endModal();
+}
+
+void FriendsScreen::drawBans(UiContext& ctx)
+{
+    net::Session& session = ctx.session;
+    if (m_openBans) {
+        ImGui::OpenPopup("##bans");
+        m_openBans = false;
+    }
+    if (!beginModal("##bans", 520.0f))
+        return;
+    const float width = ImGui::GetContentRegionAvail().x;
+    text("Personnes bannies", 22.0f, Weight::ExtraBold);
+    textWrapped("Elles ne peuvent plus entrer dans vos salons, même avec le code (reconnues par leur émulateur, pas "
+                "seulement par leur pseudo).",
+                13.0f, Weight::Medium, theme::Muted, width);
+    space(6.0f);
+    if (session.bans().empty())
+        text("Personne.", 13.0f, Weight::Medium, theme::Muted);
+    for (size_t i = 0; i < session.bans().size(); ++i) {
+        ImGui::PushID(static_cast<int>(i));
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        const float h = px(48.0f);
+        draw::rect(ImGui::GetWindowDrawList(), p, ImVec2(p.x + width, p.y + h), theme::SurfaceAlt, px(12.0f));
+        draw::text(ImGui::GetWindowDrawList(), ImVec2(p.x + px(14.0f), p.y + px(14.0f)), Weight::Bold, 14.0f, theme::Ink,
+                   session.bans()[i].name);
+        ImGui::SetCursorScreenPos(ImVec2(p.x + width - px(130.0f), p.y + px(7.0f)));
+        const bool unban = button("Débannir", {.style = ButtonStyle::Outline, .height = 34.0f, .width = 120.0f, .fontSize = 13.0f});
+        ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + h + px(6.0f)));
+        ImGui::Dummy(ImVec2(width, 0.0f));
+        ImGui::PopID();
+        if (unban) {
+            session.unban(i);
+            saveBans(ctx);
+            break;
+        }
+    }
+    space(8.0f);
+    ImGui::SetCursorPosX(ImGui::GetStyle().WindowPadding.x + width - px(110.0f));
+    if (button("Fermer##bans", {.style = ButtonStyle::Primary, .width = 110.0f}) || ImGui::IsKeyPressed(ImGuiKey_Escape))
+        ImGui::CloseCurrentPopup();
+    endModal();
+}
+
 void FriendsScreen::draw(UiContext& ctx)
 {
     const ImVec2 avail = ImGui::GetContentRegionAvail();
@@ -1036,12 +1448,17 @@ void FriendsScreen::draw(UiContext& ctx)
     // Tests : le QR code affiché d'office.
     if (SDL_getenv("EMU_TEST_SHOWQR"))
         m_showQr = true;
-    // Pas encore dans un salon : on cherche ceux du réseau local.
-    if (ctx.session.state() == net::Session::State::Idle) {
-        m_lan.start();
-        m_lan.update();
-    } else {
-        m_lan.stop();
+    // Le nom du salon permanent, repris une fois.
+    if (!m_salonNameFilled) {
+        m_salonNameFilled = true;
+        if (ctx.settings.salonPermanent && m_salonName[0] == '\0')
+            std::snprintf(m_salonName, sizeof(m_salonName), "%s", ctx.settings.salonName.c_str());
+    }
+    // Tests : EMU_TEST_LINKTEST (fenêtre du test ouverte), EMU_TEST_BANS.
+    if (SDL_getenv("EMU_TEST_LINKTEST") && ctx.session.inSalon() && !ctx.session.linkTestRunning() &&
+        ctx.session.linkTestResults().empty() && ctx.session.members().size() > 1) {
+        ctx.session.startLinkTest();
+        m_openLinkTest = true;
     }
     drawSalon(ctx, leftW, avail.y);
 
@@ -1055,11 +1472,14 @@ void FriendsScreen::draw(UiContext& ctx)
         // (L'hôte a une ligne de plus : le point de départ de la partie.)
         const auto& salonGame = ctx.session.game();
         const bool linkable = salonGame && net::LinkPlay::consoleLink(salonGame->systemId);
-        float gameH = 264.0f; // (+ la ligne "Connexion")
-        if (ctx.session.isHost() && salonGame)
-            gameH = linkable ? 424.0f : 334.0f;
-        else if (salonGame && salonGame->link)
-            gameH = 394.0f;
+        float gameH = 290.0f; // (+ la ligne "Connexion" et le lien du test)
+        if (ctx.session.isHost() && salonGame) {
+            gameH = linkable ? 450.0f : 360.0f;
+            if (!salonGame->link)
+                gameH += ctx.settings.turnMode > 0 ? 136.0f : 50.0f; // tous ensemble / chacun son tour
+        } else if (salonGame && salonGame->link) {
+            gameH = 420.0f;
+        }
         drawGame(ctx, rightW, px(gameH));
         space(14.0f);
         if (ctx.session.isHost()) {
@@ -1074,6 +1494,8 @@ void FriendsScreen::draw(UiContext& ctx)
     }
     ImGui::EndGroup();
     drawGamePicker(ctx);
+    drawLinkTest(ctx);
+    drawBans(ctx);
 }
 
 } // namespace ui

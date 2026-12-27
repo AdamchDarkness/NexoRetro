@@ -93,6 +93,18 @@ struct Settings {
     // Jeu en ligne
     std::string nickname = "Joueur";
     bool netStats = false;      // ping et pertes affichés pendant la partie
+    bool netGraph = false;      // graphique de la connexion affiché pendant la partie
+    // L'identifiant de cet émulateur (tiré au hasard au premier lancement) :
+    // un hôte reconnaît ainsi quelqu'un qu'il a banni, même sous un autre pseudo.
+    unsigned long long playerId = 0;
+    // Salon permanent : le même numéro de salon à chaque fois, donc le même
+    // code (tant que l'adresse de la box ne change pas).
+    bool salonPermanent = false;
+    unsigned salonSession = 0;  // le numéro du salon permanent (24 bits)
+    std::string salonName;      // son nom
+    std::string salonLastCode;  // son dernier code (pour prévenir s'il change)
+    // À tour de rôle : 0 = tous ensemble, 1 = 2 min, 2 = 5 min, 3 = 10 min, 4 = à la demande
+    int turnMode = 0;
     bool netHeavyRollback = false; // rollback aussi pour les consoles lourdes (PS2, GameCube) : expérimental
     int voiceMode = 1;          // chat vocal : 0 = désactivé, 1 = micro ouvert, 2 = appuyer pour parler
     int voiceKey = 23;          // touche "appuyer pour parler" (code SDL : 23 = T)

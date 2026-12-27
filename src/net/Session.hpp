@@ -76,7 +76,41 @@ struct Member {
     GameStatus status = GameStatus::Unknown;
     bool host = false;
     bool self = false;
+    // (Connu de l'hôte seulement) son émulateur est en version 0.12 ou plus :
+    // il comprend le jeu à tour de rôle.
+    bool modern = false;
+    uint64_t playerId = 0; // (hôte) identifiant de son émulateur, 0 = inconnu
 };
+
+// Une personne bannie des salons de cet hôte.
+struct Ban {
+    uint64_t playerId = 0; // 0 : ancienne version de l'émulateur, on compare le pseudo
+    std::string name;
+};
+
+// Test "peut-on jouer ensemble ?" : la liaison avec un membre, mesurée
+// pendant 10 s au rythme d'une partie (60 paquets par seconde).
+struct LinkTest {
+    uint8_t id = 0;
+    std::string name;
+    int sent = 0;
+    int received = 0;
+    int averageMs = -1;
+    int minMs = -1;
+    int jitterMs = -1; // variation du ping (écart entre un ping habituel et les plus lents)
+    int lossPct = 0;
+    enum class Path { Internet, Local, Relay } path = Path::Internet;
+};
+
+// Le verdict du test, pour une liaison.
+struct LinkVerdict {
+    int level = 0;          // 0 parfait, 1 très bien, 2 jouable, 3 difficile, 4 aucune réponse
+    const char* title = ""; // "Parfait pour jouer"...
+    const char* advice = "";
+    int delayFrames = 0;    // décalage conseillé (images)
+};
+LinkVerdict verdictOf(const LinkTest& test);
+const char* pathLabel(LinkTest::Path path); // "Direct par Internet"...
 
 // La qualité d'une connexion, d'après le ping et les pertes.
 enum class LinkQuality { Unknown, Excellent, Good, Fair, Poor };
@@ -107,9 +141,16 @@ public:
     ~Session();
 
     void setNickname(std::string name) { m_nickname = std::move(name); }
+    // L'identifiant de cet émulateur (tiré au hasard une fois pour toutes) :
+    // l'hôte le reconnaît même si le pseudo change (bannissement).
+    void setPlayerId(uint64_t id) { m_playerId = id; }
 
     // Mot de passe vide = salon ouvert à quiconque a le code.
-    bool host(const std::string& salonName, const std::string& password);
+    // fixedSession (salon permanent) : toujours le même numéro de salon, donc
+    // le même code tant que l'adresse de la box ne change pas.
+    bool host(const std::string& salonName, const std::string& password, uint32_t fixedSession = 0);
+    uint32_t sessionId() const { return m_sessionId; }
+    const std::string& lastCode() const { return m_lastCode; } // le code rejoint (membre)
     // Héberger en passant par le relais d'un ami (code du relais, voir Relay.hpp) :
     // personne ne voit l'adresse IP de l'hôte, et les paquets sont chiffrés.
     bool hostViaRelay(const std::string& salonName, const std::string& password, const std::string& relayCode);
@@ -130,6 +171,17 @@ public:
     void sendChat(const std::string& text);
     void selectGame(const SalonGame& game); // hôte uniquement
     void kick(uint8_t memberId);            // hôte uniquement
+    // Hôte : retirer ET empêcher de revenir (dans tous ses salons).
+    void ban(uint8_t memberId);
+    void setBans(std::vector<Ban> bans) { m_bans = std::move(bans); }
+    const std::vector<Ban>& bans() const { return m_bans; }
+    void unban(size_t index);
+    // Test "peut-on jouer ensemble ?" (10 s) : l'hôte mesure sa liaison avec
+    // chaque membre, un membre celle avec l'hôte.
+    void startLinkTest();
+    bool linkTestRunning() const { return m_linkTestUntil != 0; }
+    float linkTestProgress() const;
+    const std::vector<LinkTest>& linkTestResults() const { return m_linkTests; }
     // Le résultat de la vérification du jeu sur CE PC.
     void setLocalStatus(GameStatus status);
 
@@ -190,12 +242,18 @@ private:
         Uint64 pingSent[kPingHistory] = {};
         bool pingAnswered[kPingHistory] = {};
         int lossPct = -1;
+        // Test de liaison : pings envoyés au rythme d'une partie.
+        uint32_t probeSent = 0;
+        std::vector<int> probeRtts;
+        Uint64 lastProbe = 0;
     };
     struct Peer {
         uint8_t id = 0;
         uint32_t nonce = 0; // identifie l'ami même s'il arrive par plusieurs chemins
         std::string name;
         GameStatus status = GameStatus::Unknown;
+        uint64_t playerId = 0;
+        bool modern = false;
         Link link;
     };
 
@@ -227,6 +285,10 @@ private:
     void broadcastRoster();
     std::string gameMessage() const;
     void rebuildMembers();
+    bool banned(uint64_t playerId, const std::string& name) const;
+    void serviceLinkTest(Link& link, Uint64 now);
+    void finishLinkTest();
+    void removePeerQuietly(uint8_t id, const std::string& reason, const std::string& notice);
 
     void event(Event::Type type, std::string text, std::string author = {});
     void detail(std::string line);
@@ -238,6 +300,11 @@ private:
     uint32_t m_sessionId = 0;
     uint64_t m_passwordHash = 0;
     std::string m_nickname = "Joueur";
+    uint64_t m_playerId = 0;
+    std::vector<Ban> m_bans;
+    Uint64 m_linkTestUntil = 0;
+    Uint64 m_linkTestStart = 0;
+    std::vector<LinkTest> m_linkTests;
     std::string m_salonName;
     // Reconnexion automatique (membre) : le code et le mot de passe du salon.
     std::string m_lastCode;
@@ -303,6 +370,7 @@ struct LanSalon {
     int players = 0;
     bool password = false;
     Uint64 seen = 0;   // dernière réponse (SDL_GetTicks)
+    bool local = true; // trouvé sur le réseau local (sinon : un salon récent surveillé par Internet)
 };
 
 // LanFinder : trouve tout seul les salons du réseau local, sans code.
@@ -321,10 +389,14 @@ public:
     bool running() const;
     void update(); // à chaque image, tant qu'on cherche
     const std::vector<LanSalon>& salons() const { return m_salons; }
+    // Les adresses des salons récents (rejoints par Internet) : on leur pose
+    // aussi la question, pour savoir quand leur hôte les rouvre.
+    void watch(std::vector<Address> targets) { m_watched = std::move(targets); }
 
 private:
     std::unique_ptr<UdpSocket> m_socket;
     std::vector<LanSalon> m_salons;
+    std::vector<Address> m_watched;
     Uint64 m_lastProbe = 0;
 };
 

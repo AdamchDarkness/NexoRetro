@@ -17,6 +17,7 @@
 #include "../CoreUpdater.hpp"
 #include "../Discord.hpp"
 #include "../ExternalInstaller.hpp"
+#include "../OnlineLog.hpp"
 #include "../FileDialogs.hpp"
 #include "../Input.hpp"
 #include "../Library.hpp"
@@ -98,6 +99,14 @@ struct OnlineState {
     // Soirée jeu (hôte) : la liste préparée, et le jeu en cours (-1 = pas commencée).
     std::vector<std::filesystem::path> night;
     int nightIndex = -1;
+    // Historique des parties, salons récents, personnes bannies (voir OnlineLog.hpp).
+    OnlineLog log;
+    // Les salons ouverts trouvés en ce moment : réseau local, et salons
+    // récents dont l'hôte est revenu (App les cherche quand on n'est dans
+    // aucun salon).
+    std::vector<net::LanSalon> openSalons;
+    // "Rejouer avec eux" : le jeu à choisir dès que le salon sera prêt.
+    std::filesystem::path pendingGame;
 };
 
 const char* statusLabel(net::GameStatus status);
@@ -361,8 +370,17 @@ private:
     void drawChat(UiContext& ctx, float width, float height);
     void drawHelp(UiContext& ctx, float width);
     void drawConnectionTest(UiContext& ctx, float width, float height);
+    void drawRecent(UiContext& ctx, float width);          // salons récents (rejoints) et ceux du réseau local
+    void drawHistory(UiContext& ctx, float width, float height); // parties en ligne passées
+    void drawLinkTest(UiContext& ctx);                     // fenêtre "Peut-on jouer ensemble ?"
+    void drawBans(UiContext& ctx);                         // fenêtre "Personnes bannies"
+    void joinSalon(UiContext& ctx, const std::string& code);
+    void hostSalon(UiContext& ctx);
+    void replay(UiContext& ctx, const OnlineGame& game);   // "Rejouer avec eux"
     net::ConnectionTest m_test; // "Tester ma connexion"
-    net::LanFinder m_lan;       // salons du réseau local, trouvés sans code
+    bool m_openLinkTest = false;
+    bool m_openBans = false;
+    bool m_salonNameFilled = false; // nom du salon permanent repris une fois
     char m_salonName[48] = "";
     char m_hostPassword[48] = "";
     char m_code[192] = "";         // code du salon à rejoindre (un code par relais est plus long)

@@ -23,6 +23,11 @@ constexpr char kGo = 'G';
 constexpr char kStop = 'X';
 constexpr char kCheck = 'C';
 constexpr char kWarning = 'W';
+constexpr char kTurn = 'T';     // hôte -> tous : changement de tour (manche, image, port)
+constexpr char kTurnPass = 'P'; // membre -> hôte : "je passe la main"
+// Un changement de tour est prévu cette quantité d'images plus tard (1/3 s) :
+// le temps que le message arrive partout avant l'image concernée.
+constexpr uint32_t kTurnLead = 20;
 
 constexpr size_t kChunkSize = 1000;     // morceaux de la sauvegarde d'état
 constexpr uint32_t kMaxPerPacket = 32;  // images de touches par paquet au plus
@@ -62,6 +67,13 @@ bool Netplay::hostStart(Session& session, std::string& error)
         error = "Il faut au moins un ami dans le salon";
         return false;
     }
+    // À tour de rôle : chaque joueur doit comprendre ce mode (0.12 et plus).
+    if (m_turnSeconds != 0)
+        for (const Member& m : members)
+            if (!m.modern) {
+                error = m.name + " doit mettre Nexo Retro à jour pour jouer à tour de rôle";
+                return false;
+            }
     for (const Member& m : members) {
         if (m.status != GameStatus::Ready) {
             error = m.status == GameStatus::CoreMissing   ? m.name + " n'a pas l'émulateur de cette console"
@@ -96,6 +108,8 @@ bool Netplay::hostStart(Session& session, std::string& error)
     m_stopped = false;
     m_desyncs = m_resyncs = m_rollbackCount = m_deepestRollback = 0;
     m_generation = 0;
+    m_turns.clear();
+    m_turnPending.clear();
     m_phase = Phase::Loading;
 
     session.sendApp(-1, startMessage());
@@ -116,6 +130,8 @@ std::string Netplay::startMessage() const
     w.u8(static_cast<uint8_t>(m_spectators.size()));
     for (const Player& s : m_spectators)
         w.u8(s.memberId).str(s.name);
+    // (0.12) À tour de rôle : durée d'un tour en secondes (0 = non).
+    w.u16(static_cast<uint16_t>(m_turnSeconds));
     return w.data();
 }
 
@@ -165,6 +181,15 @@ void Netplay::stateApplied(Session& session)
 
 void Netplay::startRunning(uint8_t delay, uint8_t maxRollback)
 {
+    // À tour de rôle : le joueur dont c'était le tour le garde (le compte
+    // des images repart de 0 à chaque manche). L'hôte le confirme à tous.
+    const uint8_t holder = m_turns.empty() ? 0 : turnAt(m_frame);
+    m_turns.clear();
+    m_turns[0] = holder;
+    if (auto pending = m_turnPending.find(m_generation); pending != m_turnPending.end())
+        for (const auto& [frame, port] : pending->second)
+            m_turns[frame] = port;
+    m_turnPending.clear();
     m_delay = delay;
     // Spectateur : il ne devine jamais, il attend les vraies touches (il ne
     // joue pas : un peu de retard ne se sent pas).
@@ -240,6 +265,11 @@ void Netplay::onAppMessage(Session& session, uint8_t from, const std::string& da
                 if (r.ok())
                     m_spectators.push_back(s);
             }
+        m_turnSeconds = 0;
+        if (const uint16_t turn = r.u16(); r.ok())
+            m_turnSeconds = turn;
+        m_turns.clear();
+        m_turnPending.clear();
         m_localPort = portOf(session.selfId()); // -1 : spectateur
         m_launched = false;
         m_stopped = false;
@@ -354,6 +384,24 @@ void Netplay::onAppMessage(Session& session, uint8_t from, const std::string& da
         break;
     case kWarning:
         m_messages.push_back(r.str());
+        break;
+    case kTurn: {
+        if (m_isHost)
+            break;
+        const uint8_t generation = r.u8();
+        const uint32_t frame = r.u32();
+        const uint8_t port = r.u8();
+        if (!r.ok() || port >= kNetPlayers)
+            break;
+        if (generation == m_generation && m_phase == Phase::Running)
+            applyTurn(frame, port);
+        else
+            m_turnPending[generation].push_back({frame, port}); // pour la manche qui démarre
+        break;
+    }
+    case kTurnPass:
+        if (m_isHost && m_phase == Phase::Running && turnMode())
+            passTurn(session);
         break;
     default:
         break;
@@ -536,6 +584,17 @@ void Netplay::update(Session& session)
             resync();
         }
         maybeGo(session); // (un spectateur parti pendant l'envoi)
+        // Une nouvelle manche : le tour en cours y continue (voir resync).
+        if (m_turnResyncNotice) {
+            m_turnResyncNotice = false;
+            session.sendApp(-1, ByteWriter().u8(kTurn).u8(m_generation).u32(0).u8(m_turnResyncPort).data());
+        }
+        // À tour de rôle, chronométré : le tour suivant à la fin du temps.
+        if (m_phase == Phase::Running && turnMode() && m_turnSeconds != kTurnOnDemand) {
+            const auto last = std::prev(m_turns.upper_bound(m_frame + kTurnLead * 2));
+            if (last->first <= m_frame && m_frame - last->first >= static_cast<uint32_t>(m_turnSeconds) * 60)
+                scheduleTurn(session, nextTurnPort(last->second));
+        }
     }
     if (m_phase != Phase::Running)
         session.takeFrames(); // rien à en faire pour l'instant
@@ -555,7 +614,9 @@ void Netplay::confirm(int port, uint32_t frame, const PadInput& input)
         ++s.next;
     // Cette image a déjà été calculée avec une touche DEVINÉE : si on s'est
     // trompé, il faudra revenir en arrière jusqu'à elle.
-    if (frame < m_frame) {
+    // (À tour de rôle, les touches de ceux qui attendent leur tour ne
+    // changent rien à la partie : inutile de recalculer pour elles.)
+    if (frame < m_frame && (!turnMode() || turnAt(frame) == port)) {
         const auto used = m_used.find(frame);
         if (used != m_used.end() && !(used->second[port] == input))
             m_rollbackFrom = m_rollbackFrom ? std::min(*m_rollbackFrom, frame) : frame;
@@ -631,7 +692,7 @@ int Netplay::tick(Session& session, Emulator& emulator, const PadInput& local)
                 snapshot(emulator, f);
             const FrameInputs inputs = bestInputs(f);
             m_used[f] = inputs;
-            emulator.run(inputs, true);
+            emulator.run(consoleInputs(inputs, f), true);
         }
         ++m_rollbackCount;
         m_deepestRollback = std::max(m_deepestRollback, static_cast<int>(m_frame - from));
@@ -677,7 +738,7 @@ int Netplay::tick(Session& session, Emulator& emulator, const PadInput& local)
             m_pendingCheckpoints.insert(m_frame);
 
         m_used[m_frame] = inputs;
-        emulator.run(inputs, false);
+        emulator.run(consoleInputs(inputs, m_frame), false);
         // EMU_NET_TEST_DIVERGE=n (test) : un membre calcule des images de
         // trop à l'image n, pour vérifier que la resynchronisation répare.
         if (const char* diverge = SDL_getenv("EMU_NET_TEST_DIVERGE");
@@ -941,9 +1002,111 @@ void Netplay::resync()
     ++m_generation;
     ++m_resyncs;
     m_applied.clear();
+    if (turnMode()) {
+        // Le tour en cours continue dans la nouvelle manche, dès l'image 0.
+        const uint8_t holder = turnAt(m_frame);
+        m_turnPending[m_generation].push_back({0, holder});
+        m_turnResyncNotice = true;
+        m_turnResyncPort = holder;
+    }
     m_phase = Phase::Syncing;
     m_hostNeedsState = true;
     m_messages.push_back("Vos parties avaient divergé : resynchronisation…");
+}
+
+// --- À tour de rôle ------------------------------------------------------------------------
+
+uint8_t Netplay::turnAt(uint32_t frame) const
+{
+    auto it = m_turns.upper_bound(frame);
+    if (it == m_turns.begin())
+        return 0;
+    return std::prev(it)->second;
+}
+
+FrameInputs Netplay::consoleInputs(const FrameInputs& inputs, uint32_t frame) const
+{
+    if (!turnMode())
+        return inputs;
+    // Une seule manette pour la console : celle du joueur dont c'est le tour.
+    FrameInputs console{};
+    console[0] = inputs[std::min<size_t>(turnAt(frame), kNetPlayers - 1)];
+    return console;
+}
+
+uint8_t Netplay::nextTurnPort(uint8_t after) const
+{
+    // Le joueur suivant parmi ceux qui sont là (pas ceux partis qu'on attend).
+    std::vector<uint8_t> ports;
+    for (const Player& p : m_players)
+        if (p.memberId != kNoMember)
+            ports.push_back(p.port);
+    std::sort(ports.begin(), ports.end());
+    if (ports.empty())
+        return after;
+    for (uint8_t port : ports)
+        if (port > after)
+            return port;
+    return ports.front();
+}
+
+void Netplay::scheduleTurn(Session& session, uint8_t port)
+{
+    // Pour une image un peu dans le futur : le message arrive partout avant.
+    const uint32_t frame = m_frame + kTurnLead;
+    m_turns[frame] = port;
+    SDL_Log("Netplay : au tour du joueur %d à l'image %u", port + 1, frame);
+    session.sendApp(-1, ByteWriter().u8(kTurn).u8(m_generation).u32(frame).u8(port).data());
+}
+
+void Netplay::applyTurn(uint32_t frame, uint8_t port)
+{
+    m_turns[frame] = port;
+    SDL_Log("Netplay : au tour du joueur %d à l'image %u (reçu à l'image %u)", port + 1, frame, m_frame);
+    // Arrivé trop tard (on a déjà calculé cette image) : on revient en arrière
+    // jusqu'à elle, comme pour une touche mal devinée.
+    if (frame < m_frame) {
+        std::string unused;
+        if (restoreState(frame, unused))
+            m_rollbackFrom = m_rollbackFrom ? std::min(*m_rollbackFrom, frame) : frame;
+        // (Sinon le contrôle de désynchronisation fera repartir tout le monde ensemble.)
+    }
+}
+
+void Netplay::passTurn(Session& session)
+{
+    if (m_phase != Phase::Running || !turnMode())
+        return;
+    if (!m_isHost) {
+        session.sendApp(-1, ByteWriter().u8(kTurnPass).data());
+        return;
+    }
+    // Un changement est déjà prévu (double appui) : rien de plus.
+    if (std::prev(m_turns.end())->first > m_frame)
+        return;
+    scheduleTurn(session, nextTurnPort(turnAt(m_frame)));
+}
+
+int Netplay::turnPort() const
+{
+    return turnAt(m_frame);
+}
+
+std::string Netplay::turnName() const
+{
+    for (const Player& p : m_players)
+        if (p.port == turnPort())
+            return p.name;
+    return {};
+}
+
+int Netplay::turnSecondsLeft() const
+{
+    if (!turnMode() || m_turnSeconds == kTurnOnDemand || m_turns.empty())
+        return -1;
+    const auto current = std::prev(m_turns.upper_bound(m_frame));
+    const int elapsed = static_cast<int>((m_frame - current->first) / 60);
+    return std::max(0, m_turnSeconds - elapsed);
 }
 
 // --- Fin de partie ---------------------------------------------------------------------------
