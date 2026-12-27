@@ -28,9 +28,10 @@ class ExternalInstaller;
 
 // Le serveur de libretro (le "buildbot") publie chaque core pour chaque système.
 // Partout, un core garde son nom Windows ("mgba_libretro.dll") : c'est son
-// identifiant dans les réglages et la bibliothèque. Sur Android, le fichier
-// du serveur (mgba_libretro_android.so) est renommé ainsi une fois
-// décompressé : la suite du programme n'y voit aucune différence.
+// identifiant dans les réglages et la bibliothèque. Sur Android et macOS, le
+// fichier du serveur (mgba_libretro_android.so, mgba_libretro.dylib) est
+// renommé ainsi une fois décompressé : la suite du programme n'y voit aucune
+// différence (le système charge une bibliothèque quel que soit son nom).
 namespace buildbot {
 
 #if defined(__ANDROID__) && defined(__aarch64__)
@@ -39,11 +40,17 @@ inline constexpr const char* kCoresUrl = "https://buildbot.libretro.com/nightly/
 inline constexpr const char* kCoresUrl = "https://buildbot.libretro.com/nightly/android/latest/armeabi-v7a/"; // (boîtiers TV 32 bits : Mi Box...)
 #elif defined(__ANDROID__) && defined(__x86_64__)
 inline constexpr const char* kCoresUrl = "https://buildbot.libretro.com/nightly/android/latest/x86_64/"; // (émulateur Android du PC)
+#elif defined(__APPLE__) && defined(__aarch64__)
+inline constexpr const char* kCoresUrl = "https://buildbot.libretro.com/nightly/apple/osx/arm64/latest/"; // (Mac Apple M1, M2...)
+#elif defined(__APPLE__)
+inline constexpr const char* kCoresUrl = "https://buildbot.libretro.com/nightly/apple/osx/x86_64/latest/"; // (Mac Intel)
 #else
 inline constexpr const char* kCoresUrl = "https://buildbot.libretro.com/nightly/windows/x86_64/latest/";
 #endif
 #ifdef __ANDROID__
 inline constexpr std::string_view kServerSuffix = "_libretro_android.so";
+#elif defined(__APPLE__)
+inline constexpr std::string_view kServerSuffix = "_libretro.dylib";
 #else
 inline constexpr std::string_view kServerSuffix = "_libretro.dll";
 #endif

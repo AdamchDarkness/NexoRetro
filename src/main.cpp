@@ -56,6 +56,16 @@ fs::path defaultDataDir()
     // Android : /sdcard/NexoRetro (ou le dossier de l'appli, voir android::dataDir).
     return android::dataDir();
 #endif
+#ifdef __APPLE__
+    // macOS : le programme est dans NexoRetro.app, qu'on ne doit pas modifier
+    // (sa signature ne serait plus valable). Les données vont dans
+    // ~/Library/Application Support/NexoRetro, le dossier prévu pour ça.
+    if (char* pref = SDL_GetPrefPath(nullptr, "NexoRetro")) {
+        const fs::path dossier = fromUtf8(pref);
+        SDL_free(pref); // [C] SDL alloue la chaîne : à nous de la libérer
+        return dossier;
+    }
+#endif
     const fs::path exeDir = fromUtf8(SDL_GetBasePath()); // dossier de l'exécutable
 #ifdef _WIN32
     // [C++] std::error_code : la version de exists() qui ne lance pas

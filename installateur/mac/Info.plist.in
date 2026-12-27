@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  La « carte d'identité » de NexoRetro.app, lue par macOS.
+  CMake remplace les ${MACOSX_BUNDLE_...} (voir CMakeLists.txt) à la compilation.
+-->
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>fr</string>
+    <key>CFBundleExecutable</key>
+    <string>${MACOSX_BUNDLE_EXECUTABLE_NAME}</string>
+    <key>CFBundleIdentifier</key>
+    <string>${MACOSX_BUNDLE_GUI_IDENTIFIER}</string>
+    <key>CFBundleName</key>
+    <string>${MACOSX_BUNDLE_BUNDLE_NAME}</string>
+    <key>CFBundleDisplayName</key>
+    <string>${MACOSX_BUNDLE_BUNDLE_NAME}</string>
+    <key>CFBundleIconFile</key>
+    <string>NexoRetro</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>${MACOSX_BUNDLE_SHORT_VERSION_STRING}</string>
+    <key>CFBundleVersion</key>
+    <string>${MACOSX_BUNDLE_BUNDLE_VERSION}</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.games</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>11.0</string>
+    <!-- Écran Retina : dessiner en pleine résolution. -->
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <!-- Portables à deux cartes graphiques : laisser macOS choisir la moins gourmande. -->
+    <key>NSSupportsAutomaticGraphicsSwitching</key>
+    <true/>
+    <!-- Le salon vocal du jeu en ligne utilise le micro : macOS affiche ce texte en le demandant. -->
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Nexo Retro utilise le micro pour le salon vocal du jeu en ligne.</string>
+</dict>
+</plist>

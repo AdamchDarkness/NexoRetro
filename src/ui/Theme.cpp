@@ -40,8 +40,13 @@ const std::vector<char>* systemFont(const std::string& file)
     if (const auto it = g_systemFonts.find(file); it != g_systemFonts.end())
         return it->second.empty() ? nullptr : &it->second;
     std::vector<char>& data = g_systemFonts[file];
+#ifdef __APPLE__
+    // macOS : les polices du système (chemins complets, voir fallbacks()).
+    std::ifstream in(fromUtf8(file), std::ios::binary);
+#else
     const char* windows = SDL_getenv("WINDIR");
     std::ifstream in(fromUtf8(std::string(windows ? windows : "C:\\Windows") + "\\Fonts\\" + file), std::ios::binary);
+#endif
     if (in)
         data.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
     return data.empty() ? nullptr : &data;
@@ -63,6 +68,19 @@ std::string g_script; // celle des polices chargées
 std::vector<std::string> fallbacks(const std::string& script, bool bold)
 {
     std::vector<std::string> list;
+#ifdef __APPLE__
+    // macOS : une seule épaisseur pour ces polices. Arial Unicode a toutes
+    // les écritures ; les autres dessinent mieux leur propre langue.
+    (void)bold;
+    if (script == "zh")
+        list.push_back("/System/Library/Fonts/Hiragino Sans GB.ttc");
+    else if (script == "ko")
+        list.push_back("/System/Library/Fonts/AppleSDGothicNeo.ttc");
+    else if (script == "ar")
+        list.push_back("/System/Library/Fonts/GeezaPro.ttc");
+    list.push_back("/System/Library/Fonts/Supplemental/Arial Unicode.ttf");
+    return list;
+#endif
     if (script == "zh")
         list.push_back(bold ? "msyhbd.ttc" : "msyh.ttc");
     else if (script == "ja")

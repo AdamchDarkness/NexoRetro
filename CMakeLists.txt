@@ -237,11 +237,41 @@ if(ANDROID)
         src/android/Archive.cpp
         src/android/Http.cpp
         src/android/Crypto.cpp
-        src/android/Stubs.cpp
+        src/Stubs.cpp
         src/ui/TouchPad.cpp)
     # Android charge l'application comme une bibliothèque : libmain.so.
     add_library(emulateur SHARED ${NEXO_SOURCES})
     set_target_properties(emulateur PROPERTIES OUTPUT_NAME main)
+elseif(APPLE)
+    # macOS : même principe qu'Android, avec des équivalents propres au Mac
+    # (src/mac/) : libcurl pour les téléchargements, CommonCrypto pour le
+    # chiffrement, /usr/bin/tar pour les .zip, la Corbeille du Finder.
+    enable_language(OBJCXX) # Trash.mm : de l'Objective-C++ (appels aux classes d'Apple)
+    list(REMOVE_ITEM NEXO_SOURCES
+        src/ExternalProcess.cpp src/ExternalSetup.cpp src/Discord.cpp src/AppUpdater.cpp
+        src/VideoRecorder.cpp src/Trash.cpp src/Archive.cpp src/net/Http.cpp src/net/Crypto.cpp)
+    list(APPEND NEXO_SOURCES
+        src/mac/Archive.cpp
+        src/mac/Http.cpp
+        src/mac/Crypto.cpp
+        src/mac/Trash.mm
+        src/Stubs.cpp
+        src/ui/TouchPad.cpp)
+    # MACOSX_BUNDLE : le programme est rangé dans un « paquet » NexoRetro.app
+    # (un dossier que le Finder montre comme une seule application) :
+    #   NexoRetro.app/Contents/MacOS/NexoRetro      le programme
+    #   NexoRetro.app/Contents/Resources/assets/    polices, langues, logos
+    #   NexoRetro.app/Contents/Info.plist           sa carte d'identité
+    add_executable(emulateur MACOSX_BUNDLE ${NEXO_SOURCES})
+    set_target_properties(emulateur PROPERTIES
+        OUTPUT_NAME NexoRetro
+        MACOSX_BUNDLE_INFO_PLIST ${CMAKE_SOURCE_DIR}/installateur/mac/Info.plist.in
+        MACOSX_BUNDLE_GUI_IDENTIFIER org.nexoretro.app
+        MACOSX_BUNDLE_BUNDLE_NAME "Nexo Retro"
+        MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
+        MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION})
+    find_package(CURL REQUIRED) # libcurl, fournie avec macOS
+    target_link_libraries(emulateur PRIVATE CURL::libcurl "-framework Foundation")
 else()
     list(APPEND NEXO_SOURCES src/app.rc src/ui/TouchPad.cpp)
     add_executable(emulateur ${NEXO_SOURCES})
@@ -273,7 +303,9 @@ if(NOT ANDROID)
 # --- Mini-core de test du jeu en ligne (voir tools/testcore/) ---------------
 add_library(netplay_test_libretro SHARED tools/testcore/testcore.cpp tools/testcore/linktest.cpp)
 target_include_directories(netplay_test_libretro PRIVATE third_party/libretro)
-target_link_libraries(netplay_test_libretro PRIVATE ws2_32)
+if(WIN32)
+    target_link_libraries(netplay_test_libretro PRIVATE ws2_32)
+endif()
 set_target_properties(netplay_test_libretro PROPERTIES PREFIX "" CXX_STANDARD 20)
 
 # --- Mini-core de test du rendu Vulkan (voir tools/testcore/vulkantest.cpp) ---
@@ -288,7 +320,12 @@ endif() # NOT ANDROID
 
 # Les polices (assets/) sont copiées à côté de l'exécutable après chaque compilation.
 # (Android : le projet Gradle les met dans l'APK, voir android/app/build.gradle.)
-if(NOT ANDROID)
+# (macOS : dans NexoRetro.app/Contents/Resources, là où SDL_GetBasePath les cherche.)
+if(APPLE)
+    add_custom_command(TARGET emulateur POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/assets $<TARGET_BUNDLE_CONTENT_DIR:emulateur>/Resources/assets
+    )
+elseif(NOT ANDROID)
     add_custom_command(TARGET emulateur POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/assets $<TARGET_FILE_DIR:emulateur>/assets
     )
